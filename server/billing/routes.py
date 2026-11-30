@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from cc import usage as usage_engine
+from cc.secrets import SecretsUnavailable
 from cc.service import (
     WS_ADMIN,
     WS_EDITOR,
@@ -30,7 +31,7 @@ from cc.service import (
 from pt_agent.api.auth import Principal, current_principal
 from pt_agent.storage import get_store
 
-from . import engine, exports, legacy
+from . import engine, exports, legacy, sources
 from .models import (
     CHARGE_STATUS,
     CURRENCIES,
@@ -65,6 +66,7 @@ from .models import (
     SubscriptionIn,
     SubscriptionPatch,
     TicketIn,
+    TicketSourceIn,
     TicketPatch,
     TimeEntryIn,
     TimeEntryPatch,
@@ -1041,3 +1043,43 @@ def import_from_supabase(body: LegacySupabaseIn, p: Principal = Depends(current_
     out = import_legacy(ImportIn(workspace_id=body.workspace_id, **data), p)
     audit(p, "billing.import.supabase", detail=f"{body.workspace_id} " + " ".join(f"{k}={v}" for k, v in counts.items()))
     return {**out, "fetched": counts}
+
+
+# --- external ticket sources (the customer's own service desk) ---------------
+
+@router.get("/sources")
+def get_ticket_source(workspace_id: str, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id)
+    return sources.public_source(sources.get_source(_store(), p.organization_id, workspace_id))
+
+
+@router.put("/sources")
+def put_ticket_source(workspace_id: str, body: TicketSourceIn, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id, WS_ADMIN)
+    if body.kind != "supabase_pg":
+        raise HTTPException(status_code=422, detail="kind must be supabase_pg")
+    _ref(p, "bl_customers", body.customer_id, workspace_id, "customer")
+    _ref(p, "bl_employees", body.employee_id, workspace_id, "employee")
+    _ref(p, "bl_products", body.product_id, workspace_id, "product")
+    if body.dsn and not body.dsn.strip().startswith(("postgres://", "postgresql://")):
+        raise HTTPException(status_code=422, detail="dsn must be a postgres:// connection string")
+    current = sources.get_source(_store(), p.organization_id, workspace_id)
+    if not body.dsn and not (current or {}).get("dsn_enc"):
+        raise HTTPException(status_code=422, detail="dsn required")
+    try:
+        out = sources.save_source(_store(), p.organization_id, workspace_id, kind=body.kind, dsn=body.dsn, supplier_name=body.supplier_name,
+                                  customer_id=body.customer_id, employee_id=body.employee_id, product_id=body.product_id, enabled=body.enabled)
+    except SecretsUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    audit(p, "billing.source.update", detail=f"{workspace_id} {body.supplier_name}")
+    return out
+
+
+@router.post("/sources/sync")
+def sync_ticket_source(workspace_id: str, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id, WS_EDITOR)
+    out = sources.sync(_store(), p.organization_id, workspace_id, actor=p.actor)
+    audit(p, "billing.source.sync", detail=f"{workspace_id} ok={out.get('ok')} " + " ".join(f"{k}={v}" for k, v in out.items() if isinstance(v, int)))
+    if not out.get("ok"):
+        raise HTTPException(status_code=502, detail=out.get("error", "sync failed"))
+    return out

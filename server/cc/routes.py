@@ -636,7 +636,12 @@ def sync_all(authorization: Optional[str] = Header(default=None)):
                 if c["status"] in RETRYABLE and c.get("secret_enc"):
                     out.append({"connection": c["id"], **sync_engine.run_connection_sync(store, org, c)})
             sync_engine.check_sync_delays(store, org, [ws["id"]])
-    return {"synced": out}
+    try:
+        from billing import sources as ticket_sources
+        ticket_sync = ticket_sources.sync_all(store)
+    except Exception as exc:   # never let the billing pull break the provider sync
+        ticket_sync = [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
+    return {"synced": out, "ticket_sources": ticket_sync}
 
 
 def _token_hash(token: str) -> str:

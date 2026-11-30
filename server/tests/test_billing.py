@@ -222,3 +222,60 @@ def test_import_from_old_supabase(client, monkeypatch):
     # a failed login surfaces as 422 with the reason
     monkeypatch.setattr(routes.legacy, "fetch_all", lambda *a: (_ for _ in ()).throw(legacy.LegacyError("bad login")))
     assert client.post("/billing/import/supabase", json=body, headers=h).status_code == 422
+
+
+def test_ticket_source_sync_from_customer_system(client, monkeypatch):
+    from datetime import datetime, timezone
+    from billing import sources
+    h = _login(client)
+    ws = _ws(client, h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "נווה מיכאל"}, headers=h).json()
+    emp = client.post("/billing/employees", json={"workspace_id": ws, "name": "לירון"}, headers=h).json()
+    # a dsn is required and must look like postgres
+    assert client.put(f"/billing/sources?workspace_id={ws}", json={"supplier_name": "לירון בקמן  מחשוב", "customer_id": cust["id"]}, headers=h).status_code == 422
+    assert client.put(f"/billing/sources?workspace_id={ws}", json={"dsn": "mysql://x", "supplier_name": "x", "customer_id": cust["id"]}, headers=h).status_code == 422
+    src = client.put(f"/billing/sources?workspace_id={ws}", json={"dsn": "postgresql://cc_reader:pw@db.example.supabase.co:5432/postgres", "supplier_name": "לירון בקמן  מחשוב",
+                                                                 "customer_id": cust["id"], "employee_id": emp["id"]}, headers=h).json()
+    assert "dsn_enc" not in src and src["dsn_masked"] and src["enabled"]
+    assert "dsn_enc" not in client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()
+
+    t0 = datetime(2026, 10, 7, 7, 3, tzinfo=timezone.utc)
+    remote_tickets = [
+        {"id": "217", "title": "אינטרנט", "description": "אין אינטרנט במחשב של רותי", "status": "סגור", "priority": "קריטי", "requester": "רותי פנחס", "department": "מרכז חירום ילדים",
+         "group_name": "מרכז חירום ילדים", "assignment": "קריאה סגורה", "resolution": "הוגדר IP קבוע", "created_at": t0, "attachment_url": None, "closed_at": datetime(2026, 10, 8, tzinfo=timezone.utc)},
+        {"id": "364", "title": "מחשב", "description": "לא עולה", "status": "בטיפול", "priority": "בינוני", "requester": "אורנית כהן", "department": "ציון", "group_name": "ציון",
+         "assignment": "לירון בקמן  מחשוב", "resolution": "", "created_at": datetime(2026, 10, 26, tzinfo=timezone.utc), "attachment_url": "https://x/y.jpg", "closed_at": None},
+    ]
+    remote_comments = [
+        {"id": "c1", "ticket_id": "217", "user_name": "מערכת", "content": "🔔 תזכורת נשלחה לספק", "created_at": t0},
+        {"id": "c2", "ticket_id": "217", "user_name": "רותי פנחס", "content": "תודה, עובד", "created_at": datetime(2026, 10, 8, tzinfo=timezone.utc)},
+    ]
+    captured = {}
+
+    def fake_fetch(dsn, supplier):
+        captured["dsn"], captured["supplier"] = dsn, supplier
+        return remote_tickets, remote_comments
+
+    monkeypatch.setattr(sources, "fetch_remote", fake_fetch)
+    r = client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()
+    assert captured["dsn"].startswith("postgresql://cc_reader:pw@") and captured["supplier"] == "לירון בקמן  מחשוב"
+    assert r["tickets_created"] == 2 and r["comments_created"] == 1 and r["comments_skipped"] == 1
+    tickets = client.get(f"/billing/tickets?workspace_id={ws}", headers=h).json()
+    closed = next(t for t in tickets if t["legacy_id"] == "nm:217")
+    assert closed["status"] == "closed" and closed["priority"] == "critical" and closed["contact_person"] == "רותי פנחס" and closed["closed_at"].startswith("2026-10-08")
+    assert "סיכום טיפול" in closed["description"] and closed["employee_id"] == emp["id"] and closed["customer_name"] == "נווה מיכאל"
+    det = client.get(f"/billing/tickets/{closed['id']}", headers=h).json()
+    assert det["external_updates"][0]["contact_name"] == "רותי פנחס"
+    # second sync: nothing duplicated, a status change on the source is applied, our minutes untouched
+    client.post(f"/billing/tickets/{closed['id']}/time", json={"minutes": 45, "entry_date": "2026-10-08"}, headers=h)
+    remote_tickets[1]["status"] = "סגור"
+    r2 = client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()
+    assert r2["tickets_created"] == 0 and r2["tickets_updated"] == 1 and r2["comments_created"] == 0
+    assert len(client.get(f"/billing/tickets?workspace_id={ws}", headers=h).json()) == 2
+    assert client.get(f"/billing/tickets/{closed['id']}", headers=h).json()["ticket"]["minutes"] == 45
+    assert client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()["last_sync"]["ok"] is True
+    # the cron pulls every enabled source
+    assert sources.sync_all(__import__("pt_agent.storage", fromlist=["get_store"]).get_store())[0]["ok"] is True
+    # a failing remote is reported, not raised
+    monkeypatch.setattr(sources, "fetch_remote", lambda *a: (_ for _ in ()).throw(RuntimeError("connection refused")))
+    assert client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).status_code == 502

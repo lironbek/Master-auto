@@ -90,7 +90,7 @@ export default function BlTickets() {
               <tr key={t.id}>
                 <td className="px-3 py-2 text-xs ltr"><Link to={`/billing/tickets/${t.id}`} className="text-indigo-700">{t.number_label}</Link></td>
                 <td className="px-3 py-2 text-sm"><Link to={`/billing/customers/${t.customer_id}`} className="text-slate-800">{t.customer_name}</Link></td>
-                <td className="px-3 py-2"><Link to={`/billing/tickets/${t.id}`} className="font-medium text-indigo-700">{t.title}</Link>{t.group_name && <span className="badge mr-2 bg-slate-100 text-slate-600">{t.group_name}</span>}<div className="truncate text-xs text-slate-500" style={{ maxWidth: 360 }}>{t.description}</div></td>
+                <td className="px-3 py-2"><Link to={`/billing/tickets/${t.id}`} className="font-medium text-indigo-700">{t.title}</Link>{t.group_name && <span className="badge mr-2 bg-slate-100 text-slate-600">{t.group_name}</span>}{t.source && <span className="badge mr-1 bg-violet-100 text-violet-800">#{t.source.id}</span>}<div className="truncate text-xs text-slate-500" style={{ maxWidth: 360 }}>{t.description}</div></td>
                 <td className="px-3 py-2 text-sm">{t.employee_name || '—'}</td>
                 <td className="px-3 py-2"><span className={`badge ${priorityTone[t.priority]}`}>{ticketPriority[t.priority]}</span></td>
                 <td className="px-3 py-2"><span className={`badge ${ticketStatusTone[t.status]}`}>{ticketStatus[t.status]}</span></td>

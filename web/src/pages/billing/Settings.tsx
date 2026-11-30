@@ -3,7 +3,7 @@ import { api } from '../../api'
 import { Card, Empty, ErrorBox, Field, Spinner, Table } from '../../components/ui'
 import { FirstWorkspace } from '../../components/cc'
 import { useWorkspace } from '../../workspace'
-import { today, type BlSettings } from './types'
+import { today, type BlCustomer, type BlEmployee, type BlProduct, type BlSettings, type BlTicketSource } from './types'
 
 interface Fx { id: string; currency: string; rate_date: string; rate: number | string }
 
@@ -15,8 +15,15 @@ export default function BlSettingsPage() {
   const [note, setNote] = useState('')
   const [imp, setImp] = useState<{ fetched: Record<string, number>; report: Record<string, { inserted: number; skipped: number; errors: number }> | null } | null>(null)
   const [impBusy, setImpBusy] = useState(false)
+  const [src, setSrc] = useState<BlTicketSource | null>(null)
+  const [customers, setCustomers] = useState<BlCustomer[]>([])
+  const [employees, setEmployees] = useState<BlEmployee[]>([])
+  const [products, setProducts] = useState<BlProduct[]>([])
+  const [srcBusy, setSrcBusy] = useState(false)
   const ws = current?.id || workspaces[0]?.id
-  const load = () => Promise.all([api.get<BlSettings>(`/billing/settings?workspace_id=${ws}`), api.get<Fx[]>('/billing/fx')]).then(([a, b]) => { setS(a); setFx(b) }).catch(setError)
+  const load = () => Promise.all([api.get<BlSettings>(`/billing/settings?workspace_id=${ws}`), api.get<Fx[]>('/billing/fx'), api.get<BlTicketSource | null>(`/billing/sources?workspace_id=${ws}`),
+    api.get<BlCustomer[]>(`/billing/customers?workspace_id=${ws}`), api.get<BlEmployee[]>(`/billing/employees?workspace_id=${ws}`), api.get<BlProduct[]>(`/billing/products?workspace_id=${ws}`)])
+    .then(([a, b, c, d, e, f]) => { setS(a); setFx(b); setSrc(c); setCustomers(d); setEmployees(e); setProducts(f) }).catch(setError)
   useEffect(() => { if (ws) load() }, [ws])
   if (loading) return <Spinner />
   if (workspaces.length === 0) return <FirstWorkspace />
@@ -35,6 +42,17 @@ export default function BlSettingsPage() {
         { workspace_id: ws, supabase_url: fd.get('supabase_url'), anon_key: fd.get('anon_key'), email: fd.get('email'), password: fd.get('password'), dry_run: dry })
       setImp(r); setError(null)
     } catch (err) { setError(err) } finally { setImpBusy(false) }
+  }
+  async function saveSource(e: FormEvent) {
+    e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement); setSrcBusy(true)
+    try {
+      const r = await api.put<BlTicketSource>(`/billing/sources?workspace_id=${ws}`, { kind: 'supabase_pg', dsn: fd.get('dsn') || undefined, supplier_name: fd.get('supplier_name'), customer_id: fd.get('customer_id'), employee_id: fd.get('employee_id') || null, product_id: fd.get('product_id') || null, enabled: fd.get('enabled') === 'on' })
+      setSrc(r); setNote('מקור הקריאות נשמר.'); setError(null)
+    } catch (err) { setError(err) } finally { setSrcBusy(false) }
+  }
+  async function syncSource() {
+    setSrcBusy(true)
+    try { const r = await api.post<BlTicketSource['last_sync']>(`/billing/sources/sync?workspace_id=${ws}`); setNote(`סונכרן: ${r?.tickets_created ?? 0} קריאות חדשות, ${r?.tickets_updated ?? 0} עודכנו, ${r?.comments_created ?? 0} עדכונים מהלקוח.`); setError(null); load() } catch (err) { setError(err) } finally { setSrcBusy(false) }
   }
   async function addFx(e: FormEvent) {
     e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement)
@@ -76,6 +94,20 @@ export default function BlSettingsPage() {
           </Card>
         </div>
       )}
+      <Card title="מקור קריאות חיצוני: מערכת השירות של הלקוח" actions={src?.dsn_masked && <button className="btn-secondary" disabled={srcBusy} onClick={syncSource}>{srcBusy ? 'מסנכרן…' : 'סנכרן עכשיו'}</button>}>
+        <p className="mb-3 text-sm text-slate-500">כשללקוח יש מערכת קריאות משלו (למשל נווה מיכאל) והוא פותח בה קריאות שמשויכות אליך כספק, המערכת מושכת אותן לכאן אוטומטית כל 15 דקות: כותרת, מבקש, מחלקה, סטטוס וסיכום הטיפול, וגם תגובות מהלקוח. את הדקות אתה רושם כאן, והן נכנסות לדוח השעות ולחיוב. החיבור הוא בקריאה בלבד, עם משתמש ייעודי.</p>
+        <form onSubmit={saveSource} className="grid gap-3 md:grid-cols-3">
+          <Field label="מחרוזת חיבור (postgres://…)" hint={src?.dsn_masked ? `שמור: ${src.dsn_masked}. השאר ריק כדי לא לשנות.` : 'משתמש לקריאה בלבד'}><input className="input ltr" name="dsn" type="password" autoComplete="off" /></Field>
+          <Field label="השם שלנו במערכת הלקוח" hint="בדיוק כמו שמופיע שם כספק"><input className="input" name="supplier_name" defaultValue={src?.supplier_name ?? ''} required /></Field>
+          <Field label="לקוח כאן"><select className="input" name="customer_id" defaultValue={src?.customer_id ?? ''} required><option value="">בחר</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+          <Field label="מטפל ברירת מחדל"><select className="input" name="employee_id" defaultValue={src?.employee_id ?? ''}><option value="">ללא</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
+          <Field label="מוצר"><select className="input" name="product_id" defaultValue={src?.product_id ?? ''}><option value="">ללא</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+          <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={src?.enabled ?? true} /> סנכרון אוטומטי פעיל</label>
+          <div className="md:col-span-3 flex items-center gap-3"><button className="btn-primary" disabled={srcBusy}>שמירה</button>
+            {src?.last_sync && <span className={`text-xs ${src.last_sync.ok ? 'text-emerald-700' : 'text-rose-700'}`}>סנכרון אחרון {new Date(src.last_sync.at).toLocaleString('he-IL')}: {src.last_sync.ok ? `${src.last_sync.fetched_tickets} קריאות במקור, ${src.last_sync.tickets_created} חדשות, ${src.last_sync.tickets_updated} עודכנו` : src.last_sync.error}</span>}
+          </div>
+        </form>
+      </Card>
       <Card title="ייבוא מהמערכת הישנה (Lovable + Supabase)">
         <p className="mb-3 text-sm text-slate-500">כתובת הפרויקט ומפתח ה-anon נמצאים בקוד האפליקציה הישנה (src/integrations/supabase/client.ts). ההתחברות היא במשתמש שלך במערכת הישנה. הפרטים לא נשמרים; אפשר להריץ שוב בכל עת ורק שורות חדשות ייכנסו.</p>
         <form onSubmit={e => importLegacy(e, false)} className="grid gap-3 md:grid-cols-4">

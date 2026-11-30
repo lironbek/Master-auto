@@ -54,7 +54,7 @@ export default function BlTicketPage() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <Link to="/billing/tickets" className="text-xs text-indigo-600">← לכל הקריאות</Link>
-          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold"><span className="ltr text-slate-400">{t.number_label}</span> {t.title} <span className={`badge ${ticketStatusTone[t.status]}`}>{ticketStatus[t.status]}</span><span className={`badge ${priorityTone[t.priority]}`}>{ticketPriority[t.priority]}</span></h1>
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold"><span className="ltr text-slate-400">{t.number_label}</span> {t.title} <span className={`badge ${ticketStatusTone[t.status]}`}>{ticketStatus[t.status]}</span><span className={`badge ${priorityTone[t.priority]}`}>{ticketPriority[t.priority]}</span>{t.source && <span className="badge bg-violet-100 text-violet-800" title={`מספר ${t.source.id} במערכת הלקוח${t.source.assignment ? ` · ${t.source.assignment}` : ''}`}>ממערכת הלקוח #{t.source.id}</span>}</h1>
           <p className="text-sm text-slate-500"><Link to={`/billing/customers/${t.customer_id}`} className="text-indigo-700">{t.customer_name}</Link>{t.product_name ? ` · ${t.product_name}` : ''}{t.contact_person ? ` · ${t.contact_person}` : ''}{t.contact_phone ? ` · ${t.contact_phone}` : ''}{t.group_name ? ` · ${t.group_name}` : ''} · נפתחה {fmtDate(t.opened_at)}</p>
         </div>
         <div className="flex flex-wrap gap-2">

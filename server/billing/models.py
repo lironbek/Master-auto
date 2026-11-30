@@ -289,3 +289,14 @@ class LegacySupabaseIn(BaseModel):
     email: str = Field(min_length=3, max_length=160)
     password: str = Field(min_length=1, max_length=200)
     dry_run: bool = False
+
+
+class TicketSourceIn(BaseModel):
+    """A customer's own service desk from which our assigned tickets are pulled."""
+    kind: str = "supabase_pg"
+    dsn: Optional[str] = Field(default=None, max_length=600)      # write-only; omit to keep the stored one
+    supplier_name: str = Field(min_length=1, max_length=160)        # how we are named in the customer's system
+    customer_id: str
+    employee_id: Optional[str] = None
+    product_id: Optional[str] = None
+    enabled: bool = True
