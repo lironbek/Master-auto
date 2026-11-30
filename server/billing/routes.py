@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from cc import usage as usage_engine
-from cc.secrets import SecretsUnavailable
+from cc.secrets import SecretsUnavailable, decrypt
 from cc.service import (
     WS_ADMIN,
     WS_EDITOR,
@@ -32,7 +32,7 @@ from cc.service import (
 from pt_agent.api.auth import Principal, current_principal
 from pt_agent.storage import get_store
 
-from . import engine, exports, insights, legacy, sources
+from . import engine, exports, insights, legacy, sources, vendors
 from .models import (
     CHARGE_STATUS,
     CURRENCIES,
@@ -72,6 +72,7 @@ from .models import (
     TicketPatch,
     TimeEntryIn,
     TimeEntryPatch,
+    VendorPullIn,
 )
 
 router = APIRouter(prefix="/billing", tags=["billing"])
@@ -1191,3 +1192,64 @@ def import_expenses(body: ExpenseImportIn, p: Principal = Depends(current_princi
         inserted += 1
     audit(p, "billing.expenses.import", detail=f"{ws} inserted={inserted} skipped={skipped} errors={len(errors)}")
     return {"inserted": inserted, "skipped": skipped, "errors": errors}
+
+
+# --- vendor charges pulled from the accounts (Vercel) -------------------------
+
+def _vendor_cfg(store, org: str, ws: str) -> Row:
+    rows = store.list("bl_settings", organization_id=org, workspace_id=ws)
+    cfg = dict((rows[0] if rows else {}).get("vendor_pull") or {})
+    cfg["vercel_last_pull"] = (rows[0] if rows else {}).get("vercel_last_pull")
+    return cfg
+
+
+def _vendor_view(p: Principal, ws: str) -> Row:
+    cfg = _vendor_cfg(_store(), p.organization_id, ws)
+    cons = [c for w in visible_workspace_ids(p) for c in _store().list("connections", organization_id=p.organization_id, workspace_id=w)
+            if c.get("provider") == "vercel" and c.get("status") != "disconnected"]
+    return {**cfg, "vercel_connections": [{"id": c["id"], "account_label": c.get("account_label", ""), "workspace_id": c["workspace_id"], "team_id": (c.get("config") or {}).get("team_id", "")} for c in cons]}
+
+
+@router.get("/vendors")
+def get_vendor_pull(workspace_id: str, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id)
+    return _vendor_view(p, workspace_id)
+
+
+@router.put("/vendors")
+def put_vendor_pull(workspace_id: str, body: VendorPullIn, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id, WS_ADMIN)
+    store, org = _store(), p.organization_id
+    cfg: Row = {}
+    if body.vercel_connection_id:
+        con = store.get("connections", body.vercel_connection_id, organization_id=org)
+        if not con or con.get("provider") != "vercel" or con["workspace_id"] not in visible_workspace_ids(p):
+            raise HTTPException(status_code=422, detail="vercel connection not found")
+        cfg["vercel_connection_id"] = con["id"]
+    rows = store.list("bl_settings", organization_id=org, workspace_id=workspace_id)
+    if rows:
+        store.update("bl_settings", rows[0]["id"], organization_id=org, patch={"vendor_pull": cfg})
+    else:
+        store.insert("bl_settings", {"id": f"set_{workspace_id}", "organization_id": org, "workspace_id": workspace_id, "created_at": iso(), "vendor_pull": cfg})
+    audit(p, "billing.vendors.update", detail=f"{workspace_id} {','.join(cfg)}")
+    return _vendor_view(p, workspace_id)
+
+
+@router.post("/vendors/pull")
+def pull_vendors(workspace_id: str, p: Principal = Depends(current_principal)):
+    """Pull the next batch of Vercel charge days and refresh the monthly expense rows."""
+    require_workspace(p, workspace_id, WS_EDITOR)
+    store, org = _store(), p.organization_id
+    cfg = _vendor_cfg(store, org, workspace_id)
+    if not cfg.get("vercel_connection_id"):
+        raise HTTPException(status_code=422, detail="בחר חיבור Vercel בהגדרות לפני המשיכה")
+    con = store.get("connections", cfg["vercel_connection_id"], organization_id=org)
+    if not con or not con.get("secret_enc"):
+        raise HTTPException(status_code=422, detail="vercel connection missing")
+    try:
+        token = decrypt(con["secret_enc"])
+    except SecretsUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    out = vendors.pull_vercel(store, org, workspace_id, token=token, team_id=(con.get("config") or {}).get("team_id", ""), actor=p.actor)
+    audit(p, "billing.vendors.pull", detail=f"{workspace_id} days={out['fetched_days']} inserted={out['inserted']} updated={out['updated']} errors={len(out['errors'])}")
+    return out

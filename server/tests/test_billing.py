@@ -334,3 +334,43 @@ def test_expense_import_is_idempotent_and_categorised(client):
     r2 = client.post("/billing/expenses/import", json={"workspace_id": ws, "items": items[:2]}, headers=h).json()
     assert r2["inserted"] == 0 and r2["skipped"] == 2
     assert len(client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json()) == 2
+
+
+def test_vercel_charges_become_monthly_expenses(client, monkeypatch):
+    from datetime import date
+    from billing import vendors
+    h = _login(client)
+    ws = _ws(client, h)
+    import cc.sync as se, cc.routes as cr
+    from tests.test_profile_scan import FakeGitHub
+    class FakeVercel(FakeGitHub):
+        provider = "vercel"
+    monkeypatch.setattr(se.connectors, "build", lambda *a, **k: FakeVercel())
+    monkeypatch.setattr(cr, "build", lambda *a, **k: FakeVercel())
+    con = client.post("/cc/connections", json={"workspace_id": ws, "provider": "vercel", "secret": "vc_token", "config": {"team_id": "team_1"}}, headers=h).json()
+    assert client.post(f"/billing/vendors/pull?workspace_id={ws}", headers=h).status_code == 422          # nothing configured yet
+    cfg = client.put(f"/billing/vendors?workspace_id={ws}", json={"vercel_connection_id": con["id"]}, headers=h).json()
+    assert cfg["vercel_connection_id"] == con["id"] and cfg["vercel_connections"][0]["team_id"] == "team_1"
+
+    calls = []
+    def fake_day(token, team_id, day):
+        calls.append((token, team_id, day))
+        return [{"BilledCost": 0.5, "BillingCurrency": "USD", "ServiceCategory": "Vercel Functions", "ServiceName": "Fluid Active CPU", "ResourceName": "nevemichael-api"},
+                {"BilledCost": 0.25, "BillingCurrency": "USD", "ServiceCategory": "Vercel Functions", "ServiceName": "Function Invocations", "ResourceName": "comax-shift"},
+                {"BilledCost": 0.6667, "BillingCurrency": "USD", "ServiceCategory": "Subscription Licenses", "ServiceName": "Pro"},
+                {"BilledCost": 0, "BillingCurrency": "USD", "ServiceCategory": "Observability", "ServiceName": "Events"}]
+    monkeypatch.setattr(vendors, "fetch_vercel_day", fake_day)
+    monkeypatch.setattr(vendors, "now", lambda: __import__("datetime").datetime(2026, 11, 10, 12, 0, tzinfo=__import__("datetime").timezone.utc))
+    r = client.post(f"/billing/vendors/pull?workspace_id={ws}", headers=h).json()
+    assert r["ok"] and r["fetched_days"] == vendors.MAX_DAYS_PER_RUN and calls[0] == ("vc_token", "team_1", date(2026, 11, 9))
+    rows = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e["vendor"] == "vercel"]
+    nov = {e["name"]: e for e in rows if e["month"] == "2026-11"}
+    assert "Vercel · Vercel Functions · נובמבר 2026" in nov and "Vercel · Subscription Licenses · נובמבר 2026" in nov
+    fn = nov["Vercel · Vercel Functions · נובמבר 2026"]
+    assert fn["amount"] == 6.75 and fn["category"] == "infra" and "nevemichael-api" in fn["project_hint"] and fn["currency"] == "USD" and fn["amount_ils"] > 0
+    # the next run fetches the remaining days and updates the same rows instead of adding new ones
+    r2 = client.post(f"/billing/vendors/pull?workspace_id={ws}", headers=h).json()
+    assert r2["inserted"] == 0 and r2["updated"] >= 1
+    rows2 = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e["vendor"] == "vercel" and e["month"] == "2026-11"]
+    assert len(rows2) == len(nov)
+    assert client.get(f"/billing/vendors?workspace_id={ws}", headers=h).json()["vercel_last_pull"]["ok"]

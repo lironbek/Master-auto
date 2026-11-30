@@ -320,3 +320,8 @@ class ExpenseImportItem(BaseModel):
 class ExpenseImportIn(BaseModel):
     workspace_id: str
     items: list[ExpenseImportItem] = Field(min_length=1, max_length=500)
+
+
+class VendorPullIn(BaseModel):
+    """Which account charges are pulled into this workspace's expenses."""
+    vercel_connection_id: Optional[str] = None     # "" clears

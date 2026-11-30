@@ -3,7 +3,7 @@ import { api } from '../../api'
 import { Card, Empty, ErrorBox, Field, Spinner, Table } from '../../components/ui'
 import { FirstWorkspace } from '../../components/cc'
 import { useWorkspace } from '../../workspace'
-import { today, type BlCustomer, type BlEmployee, type BlProduct, type BlSettings, type BlTicketSource } from './types'
+import { today, type BlCustomer, type BlEmployee, type BlProduct, type BlSettings, type BlTicketSource, type BlVendorPull } from './types'
 
 interface Fx { id: string; currency: string; rate_date: string; rate: number | string }
 
@@ -20,10 +20,12 @@ export default function BlSettingsPage() {
   const [employees, setEmployees] = useState<BlEmployee[]>([])
   const [products, setProducts] = useState<BlProduct[]>([])
   const [srcBusy, setSrcBusy] = useState(false)
+  const [vend, setVend] = useState<BlVendorPull | null>(null)
+  const [vendBusy, setVendBusy] = useState(false)
   const ws = current?.id || workspaces[0]?.id
   const load = () => Promise.all([api.get<BlSettings>(`/billing/settings?workspace_id=${ws}`), api.get<Fx[]>('/billing/fx'), api.get<BlTicketSource | null>(`/billing/sources?workspace_id=${ws}`),
-    api.get<BlCustomer[]>(`/billing/customers?workspace_id=${ws}`), api.get<BlEmployee[]>(`/billing/employees?workspace_id=${ws}`), api.get<BlProduct[]>(`/billing/products?workspace_id=${ws}`)])
-    .then(([a, b, c, d, e, f]) => { setS(a); setFx(b); setSrc(c); setCustomers(d); setEmployees(e); setProducts(f) }).catch(setError)
+    api.get<BlCustomer[]>(`/billing/customers?workspace_id=${ws}`), api.get<BlEmployee[]>(`/billing/employees?workspace_id=${ws}`), api.get<BlProduct[]>(`/billing/products?workspace_id=${ws}`), api.get<BlVendorPull>(`/billing/vendors?workspace_id=${ws}`)])
+    .then(([a, b, c, d, e, f, g]) => { setS(a); setFx(b); setSrc(c); setCustomers(d); setEmployees(e); setProducts(f); setVend(g) }).catch(setError)
   useEffect(() => { if (ws) load() }, [ws])
   if (loading) return <Spinner />
   if (workspaces.length === 0) return <FirstWorkspace />
@@ -53,6 +55,14 @@ export default function BlSettingsPage() {
   async function syncSource() {
     setSrcBusy(true)
     try { const r = await api.post<BlTicketSource['last_sync']>(`/billing/sources/sync?workspace_id=${ws}`); setNote(`סונכרן: ${r?.tickets_created ?? 0} קריאות חדשות, ${r?.tickets_updated ?? 0} עודכנו, ${r?.comments_created ?? 0} עדכונים מהלקוח.`); setError(null); load() } catch (err) { setError(err) } finally { setSrcBusy(false) }
+  }
+  async function saveVendors(e: FormEvent) {
+    e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement); setVendBusy(true)
+    try { setVend({ ...(await api.put<BlVendorPull>(`/billing/vendors?workspace_id=${ws}`, { vercel_connection_id: fd.get('vercel_connection_id') || null })), vercel_connections: vend?.vercel_connections ?? [] }); setNote('הגדרת משיכת החשבוניות נשמרה.'); setError(null) } catch (err) { setError(err) } finally { setVendBusy(false) }
+  }
+  async function pullVendors() {
+    setVendBusy(true)
+    try { const r = await api.post<NonNullable<BlVendorPull['vercel_last_pull']>>(`/billing/vendors/pull?workspace_id=${ws}`); setNote(`Vercel: נמשכו ${r.fetched_days} ימים (${r.pending_days} עוד ממתינים), ${r.inserted} שורות חדשות, ${r.updated} עודכנו.${r.errors.length ? ' שגיאה: ' + r.errors[0] : ''}`); setError(null); load() } catch (err) { setError(err) } finally { setVendBusy(false) }
   }
   async function addFx(e: FormEvent) {
     e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement)
@@ -94,6 +104,14 @@ export default function BlSettingsPage() {
           </Card>
         </div>
       )}
+      <Card title="חשבוניות ספקים → הוצאות" actions={vend?.vercel_connection_id && <button className="btn-secondary" disabled={vendBusy} onClick={pullVendors}>{vendBusy ? 'מושך…' : 'משוך עכשיו'}</button>}>
+        <p className="mb-3 text-sm text-slate-500">חיובי Vercel נמשכים ישירות מהחשבון (דרך החיבור הקיים במרכז הבקרה) ונכנסים להוצאות כשורה לחודש לכל סוג שירות, עם פירוט השירותים והפרויקטים. הכל מתעדכן אוטומטית כל 15 דקות. חשבוניות Supabase, Claude ו-GitHub מגיעות מהמייל, ראו docs/INVOICES.md.</p>
+        <form onSubmit={saveVendors} className="grid gap-3 md:grid-cols-3">
+          <Field label="חיבור Vercel"><select className="input" name="vercel_connection_id" defaultValue={vend?.vercel_connection_id ?? ''}><option value="">כבוי</option>{(vend?.vercel_connections ?? []).map(c => <option key={c.id} value={c.id}>{c.account_label || c.id}{c.team_id ? ` · ${c.team_id}` : ''}</option>)}</select></Field>
+          <div className="flex items-end"><button className="btn-primary" disabled={vendBusy}>שמירה</button></div>
+          {vend?.vercel_last_pull && <div className={`flex items-end pb-2 text-xs ${vend.vercel_last_pull.ok ? 'text-emerald-700' : 'text-rose-700'}`}>משיכה אחרונה {new Date(vend.vercel_last_pull.at).toLocaleString('he-IL')}: {vend.vercel_last_pull.fetched_days} ימים, {vend.vercel_last_pull.pending_days} ממתינים, חודשים {vend.vercel_last_pull.months.join(', ')}{vend.vercel_last_pull.errors.length ? ` · ${vend.vercel_last_pull.errors[0]}` : ''}</div>}
+        </form>
+      </Card>
       <Card title="מקור קריאות חיצוני: מערכת השירות של הלקוח" actions={src?.dsn_masked && <button className="btn-secondary" disabled={srcBusy} onClick={syncSource}>{srcBusy ? 'מסנכרן…' : 'סנכרן עכשיו'}</button>}>
         <p className="mb-3 text-sm text-slate-500">כשללקוח יש מערכת קריאות משלו (למשל נווה מיכאל) והוא פותח בה קריאות שמשויכות אליך כספק, המערכת מושכת אותן לכאן אוטומטית כל 15 דקות: כותרת, מבקש, מחלקה, סטטוס וסיכום הטיפול, וגם תגובות מהלקוח. את הדקות אתה רושם כאן, והן נכנסות לדוח השעות ולחיוב. החיבור הוא בקריאה בלבד, עם משתמש ייעודי.</p>
         <form onSubmit={saveSource} className="grid gap-3 md:grid-cols-3">

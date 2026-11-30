@@ -643,7 +643,12 @@ def sync_all(authorization: Optional[str] = Header(default=None)):
         ticket_sync = ticket_sources.sync_all(store)
     except Exception as exc:   # never let the billing pull break the provider sync
         ticket_sync = [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
-    return {"synced": out, "ticket_sources": ticket_sync}
+    try:
+        from billing import vendors as vendor_charges
+        vendor_pull = vendor_charges.pull_all(store)
+    except Exception as exc:
+        vendor_pull = [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
+    return {"synced": out, "ticket_sources": ticket_sync, "vendor_charges": vendor_pull}
 
 
 def _token_hash(token: str) -> str:
