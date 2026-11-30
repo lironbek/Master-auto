@@ -390,7 +390,7 @@ def list_tickets(workspace_id: Optional[str] = None, status: Optional[str] = Non
     rows = list_in_workspaces(p, "bl_tickets", workspace_id)
     if status == "active":
         rows = [r for r in rows if r.get("status") in ("open", "in_progress")]
-    elif status:
+    elif status and status != "all":
         rows = [r for r in rows if r.get("status") == status]
     if customer_id:
         rows = [r for r in rows if r["customer_id"] == customer_id]

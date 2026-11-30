@@ -16,6 +16,12 @@ from pt_agent.storage import reset_store_for_tests
 os.environ.setdefault("CC_SECRET_KEY", secrets_mod.generate_key())
 
 
+def _recent(hours_ago: int) -> str:
+    """Event timestamps relative to now, so the rolling-window assertions do not rot."""
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat()
+
+
 class FakeConnector:
     """Deterministic provider used in place of the real connectors."""
     provider = "github"
@@ -33,9 +39,9 @@ class FakeConnector:
             assets=[AssetRecord(external_id="1", kind="repo", name="acme/app", environment="development", url="https://gh/acme/app"),
                     AssetRecord(external_id="2", kind="repo", name="acme/lib", environment="development")],
             events=[EventRecord(external_id="run:1:1", asset_external_id="1", kind="workflow_run", result="failure",
-                                occurred_at="2026-11-07T10:00:00+00:00", title="CI main", environment="production"),
+                                occurred_at=_recent(1), title="CI main", environment="production"),
                     EventRecord(external_id="pr:1", asset_external_id="1", kind="pull_request", result="running",
-                                occurred_at="2026-11-07T09:00:00+00:00", title="PR #1")],
+                                occurred_at=_recent(2), title="PR #1")],
             coverage={"inventory": "full", "actions": "full"},
         )
 
