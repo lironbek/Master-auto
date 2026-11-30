@@ -33,16 +33,41 @@ def fetch_vercel_day(token: str, team_id: str, day: date) -> list[Row]:
         r = c.get(f"{API}/v1/billing/charges", params={"from": start, "to": end, "teamId": team_id})
         if r.status_code >= 400:
             raise RuntimeError(f"Vercel billing {r.status_code}: {r.text[:160]}")
-        data = r.json()
-    if isinstance(data, list):
-        return data
-    for key in ("records", "data", "charges", "items"):
-        if isinstance(data.get(key), list):
-            return data[key]
-    for v in data.values():
-        if isinstance(v, list):
-            return v
-    return []
+        text = r.text
+    return parse_records(text)
+
+
+def parse_records(text: str) -> list[Row]:
+    """The endpoint streams NDJSON (one FOCUS record per line); a plain JSON
+    document or an envelope with a list inside is accepted too."""
+    import json
+
+    def unwrap(data) -> list[Row]:
+        if isinstance(data, list):
+            return [d for d in data if isinstance(d, dict)]
+        if isinstance(data, dict):
+            for key in ("records", "data", "charges", "items"):
+                if isinstance(data.get(key), list):
+                    return unwrap(data[key])
+            return [data]
+        return []
+
+    text = (text or "").strip()
+    if not text:
+        return []
+    try:
+        return unwrap(json.loads(text))
+    except ValueError:
+        out: list[Row] = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.extend(unwrap(json.loads(line)))
+            except ValueError:
+                continue
+        return out
 
 
 def summarise_day(records: list[Row]) -> Row:

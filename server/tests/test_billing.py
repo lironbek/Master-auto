@@ -374,3 +374,11 @@ def test_vercel_charges_become_monthly_expenses(client, monkeypatch):
     rows2 = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e["vendor"] == "vercel" and e["month"] == "2026-11"]
     assert len(rows2) == len(nov)
     assert client.get(f"/billing/vendors?workspace_id={ws}", headers=h).json()["vercel_last_pull"]["ok"]
+
+
+def test_vercel_ndjson_records_are_parsed():
+    from billing import vendors
+    nd = '{"BilledCost": 0.5, "ServiceCategory": "A"}\n{"BilledCost": 0.25, "ServiceCategory": "A"}\n\n'
+    assert [r["BilledCost"] for r in vendors.parse_records(nd)] == [0.5, 0.25]
+    assert vendors.parse_records('{"records": [{"BilledCost": 1}]}') == [{"BilledCost": 1}]
+    assert vendors.parse_records("") == []
