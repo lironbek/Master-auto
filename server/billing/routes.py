@@ -9,7 +9,7 @@ import os
 from datetime import date
 from typing import Any, Callable, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
@@ -1160,18 +1160,11 @@ VENDOR_NAMES = {"supabase": "Supabase", "vercel": "Vercel", "anthropic": "Anthro
                 "lovable": "Lovable", "cloudflare": "Cloudflare", "aws": "AWS", "green-api": "Green API"}
 
 
-@router.post("/expenses/import")
-def import_expenses(body: ExpenseImportIn, p: Principal = Depends(current_principal)):
-    """Vendor invoices pulled from the accounts (Vercel API) or from the
-    mailbox. Idempotent: an item whose external_id was already imported is
-    skipped, so the pull can run on a schedule over an overlapping window."""
-    ws = body.workspace_id
-    require_workspace(p, ws, WS_EDITOR)
-    store, org = _store(), p.organization_id
+def _import_items(store, org: str, ws: str, items, actor_detail) -> Row:
     known = {e.get("legacy_id") for e in store.list("bl_expenses", organization_id=org, workspace_id=ws) if e.get("legacy_id")}
     settings = engine.settings_for(store, org, ws)
     inserted, skipped, errors = 0, 0, []
-    for it in body.items:
+    for it in items:
         key = f"inv:{it.vendor}:{it.external_id}"
         if key in known:
             skipped += 1
@@ -1190,8 +1183,36 @@ def import_expenses(body: ExpenseImportIn, p: Principal = Depends(current_princi
                                      "invoice_number": it.invoice_number, "invoice_url": it.url, "project_hint": it.project_hint, "source": it.source, "created_at": iso()})
         known.add(key)
         inserted += 1
-    audit(p, "billing.expenses.import", detail=f"{ws} inserted={inserted} skipped={skipped} errors={len(errors)}")
+    actor_detail(f"{ws} inserted={inserted} skipped={skipped} errors={len(errors)}")
     return {"inserted": inserted, "skipped": skipped, "errors": errors}
+
+
+@router.post("/expenses/import")
+def import_expenses(body: ExpenseImportIn, p: Principal = Depends(current_principal)):
+    """Vendor invoices pulled from the accounts (Vercel API) or from the
+    mailbox. Idempotent: an item whose external_id was already imported is
+    skipped, so the pull can run on a schedule over an overlapping window."""
+    require_workspace(p, body.workspace_id, WS_EDITOR)
+    return _import_items(_store(), p.organization_id, body.workspace_id, body.items, lambda d: audit(p, "billing.expenses.import", detail=d))
+
+
+@router.post("/expenses/import/external")
+def import_expenses_external(body: ExpenseImportIn, x_report_token: Optional[str] = Header(default=None)):
+    """Same import, signed with the workspace's report token (the one external
+    reporters use for /cc/report) so a scheduled job needs no user password."""
+    from cc.routes import _workspace_by_token
+
+    store = _store()
+    ws = _workspace_by_token(store, body.workspace_id, x_report_token or "")
+    if not ws:
+        raise HTTPException(status_code=401, detail="invalid report token")
+    org = ws["organization_id"]
+    from pt_agent.models import AuditEvent
+
+    def _audit(detail: str) -> None:
+        store.insert("audit_events", AuditEvent(organization_id=org, actor="report-token", action="billing.expenses.import", detail=detail[:500]).model_dump(mode="json"))
+
+    return _import_items(store, org, ws["id"], body.items, _audit)
 
 
 # --- vendor charges pulled from the accounts (Vercel) -------------------------

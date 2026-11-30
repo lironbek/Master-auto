@@ -17,7 +17,7 @@
 | GitHub | `from:github.com (receipt OR invoice)` | סכום, תאריך |
 | אחר | `subject:(invoice OR receipt OR חשבונית) newer_than:40d` | ספק, סכום, תאריך |
 
-כל פריט נשלח ל-`POST /billing/expenses/import` עם `external_id` = מזהה ההודעה (או מזהה החיוב ב-Vercel). הייבוא **אידמפוטנטי**: אותו מזהה לא ייכנס פעמיים, ולכן אפשר למשוך חלון חופף (40 יום) בכל ריצה.
+כל פריט נשלח ל-`POST /billing/expenses/import` (עם התחברות משתמש) או ל-`POST /billing/expenses/import/external` עם הכותרת `X-Report-Token: <טוקן הדיווח של המרחב>` (אותו טוקן שמשרת את `/cc/report`, כך שמשימה מתוזמנת לא צריכה סיסמה), עם `external_id` = מזהה ההודעה (או מזהה החיוב ב-Vercel). הייבוא **אידמפוטנטי**: אותו מזהה לא ייכנס פעמיים, ולכן אפשר למשוך חלון חופף (40 יום) בכל ריצה.
 
 ```json
 { "workspace_id": "ws_537ca9c4f75f4fc9",

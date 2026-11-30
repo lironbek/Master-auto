@@ -382,3 +382,17 @@ def test_vercel_ndjson_records_are_parsed():
     assert [r["BilledCost"] for r in vendors.parse_records(nd)] == [0.5, 0.25]
     assert vendors.parse_records('{"records": [{"BilledCost": 1}]}') == [{"BilledCost": 1}]
     assert vendors.parse_records("") == []
+
+
+def test_expense_import_with_report_token(client):
+    h = _login(client)
+    ws = _ws(client, h)
+    tok = client.post(f"/cc/workspaces/{ws}/report-token", headers=h).json()["report_token"]
+    item = {"external_id": "msg1", "vendor": "supabase", "name": "Supabase Pro", "amount": 25, "currency": "USD", "expense_date": "2026-11-03", "source": "gmail"}
+    assert client.post("/billing/expenses/import/external", json={"workspace_id": ws, "items": [item]}, headers={"X-Report-Token": "wrong"}).status_code == 401
+    r = client.post("/billing/expenses/import/external", json={"workspace_id": ws, "items": [item]}, headers={"X-Report-Token": tok}).json()
+    assert r == {"inserted": 1, "skipped": 0, "errors": []}
+    r2 = client.post("/billing/expenses/import/external", json={"workspace_id": ws, "items": [item]}, headers={"X-Report-Token": tok}).json()
+    assert r2["skipped"] == 1
+    rows = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e["vendor"] == "supabase"]
+    assert len(rows) == 1 and rows[0]["category"] == "database"
