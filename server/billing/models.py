@@ -300,3 +300,23 @@ class TicketSourceIn(BaseModel):
     employee_id: Optional[str] = None
     product_id: Optional[str] = None
     enabled: bool = True
+
+
+class ExpenseImportItem(BaseModel):
+    """One vendor invoice / receipt pulled from an account or a mailbox."""
+    external_id: str = Field(min_length=1, max_length=200)   # message id / charge id: de-duplication key
+    vendor: str = Field(min_length=1, max_length=60)          # supabase | vercel | anthropic | github | openai | google | lovable | other
+    name: str = Field(min_length=1, max_length=200)
+    amount: float = Field(ge=0, allow_inf_nan=False)
+    currency: str = "USD"
+    expense_date: str
+    description: str = Field(default="", max_length=2000)
+    invoice_number: str = Field(default="", max_length=80)
+    url: str = Field(default="", max_length=600)
+    project_hint: str = Field(default="", max_length=160)     # project / team name on the invoice, for linking
+    source: str = Field(default="import", max_length=40)      # gmail | vercel_api | manual
+
+
+class ExpenseImportIn(BaseModel):
+    workspace_id: str
+    items: list[ExpenseImportItem] = Field(min_length=1, max_length=500)

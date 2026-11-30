@@ -5,6 +5,7 @@ import { Card, Empty, ErrorBox, Field, Spinner, Stat, Table } from '../../compon
 import { FirstWorkspace } from '../../components/cc'
 import { useWorkspace } from '../../workspace'
 import { expenseCategory, ils, today, type BlExpense } from './types'
+import { BrandTile } from '../../components/brand'
 
 export default function BlExpenses() {
   const { workspaces, current, qs, loading } = useWorkspace()
@@ -33,7 +34,7 @@ export default function BlExpenses() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h1 className="text-xl font-bold">הוצאות</h1><p className="text-sm text-slate-500">הוצאות העסק בכל מטבע, מומרות לש"ח לפי שער היום (או שער ידני). הוצאות ענן שהמערכת אוספת מופיעות בדף <a href="/costs" className="text-indigo-600">עלויות</a>.</p></div>
+        <div><h1 className="text-xl font-bold">הוצאות</h1><p className="text-sm text-slate-500">הוצאות העסק בכל מטבע, מומרות לש"ח לפי שער היום (או שער ידני). חשבוניות של Supabase, Vercel, Claude, GitHub ושאר הספקים נמשכות אוטומטית מהחשבונות ומהמייל (ראו docs/INVOICES.md) ומסומנות בלוגו הספק.</p></div>
         <button className="btn-secondary" onClick={() => ws && download(`/billing/exports/expenses.xlsx?workspace_id=${ws}`, 'expenses.xlsx')}><Download className="h-4 w-4" /> אקסל</button>
       </div>
       <ErrorBox error={error} />
@@ -59,7 +60,7 @@ export default function BlExpenses() {
               {shown.map(x => (
                 <tr key={x.id}>
                   <td className="px-3 py-2 text-xs ltr">{String(x.expense_date).slice(0, 10)}</td>
-                  <td className="px-3 py-2 font-medium">{x.name}<div className="text-xs text-slate-500">{x.description}</div></td>
+                  <td className="px-3 py-2 font-medium"><span className="flex items-center gap-2">{x.vendor && <BrandTile name={x.vendor === 'anthropic' ? 'claude' : x.vendor} size="sm" />}{x.name}</span><div className="text-xs text-slate-500">{x.description}{x.invoice_number ? ` · ${x.invoice_number}` : ''}{x.project_hint ? ` · ${x.project_hint}` : ''}{x.invoice_url && <a href={x.invoice_url} target="_blank" rel="noopener noreferrer" className="mr-1 text-indigo-600">חשבונית ↗</a>}</div></td>
                   <td className="px-3 py-2 text-xs">{expenseCategory[x.category] ?? x.category}</td>
                   <td className="px-3 py-2 text-sm"><bdi>{Number(x.amount).toLocaleString('he-IL')} {x.currency}</bdi>{x.currency !== 'ILS' && <div className="text-[10px] text-slate-400">שער {Number(x.rate_used)}{x.rate_source === 'manual' ? ' (ידני)' : ''}</div>}</td>
                   <td className="px-3 py-2 font-semibold"><bdi>{ils(x.amount_ils)}</bdi></td>

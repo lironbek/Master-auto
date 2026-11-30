@@ -1,0 +1,34 @@
+# חשבוניות ספקים → הוצאות (Supabase, Vercel, Claude, GitHub…)
+
+הוצאות התשתית של כל הפרויקטים נכנסות למודול החיוב (דף "הוצאות", מרחב "חיוב ושירות") בשני ערוצים:
+
+## 1. מהחשבונות עצמם (API)
+- **Vercel**: חיובי הצוות נמשכים מ-`GET /v1/billing/charges` (דרך ה-MCP של Vercel או ה-API עם טוקן הצוות). כל יום חיוב = רשומה, עם שם השירות וההקצאה לפרויקט כשהיא קיימת.
+- **Anthropic / Supabase / GitHub**: אין API ציבורי לחשבוניות, לכן הן מגיעות מהמייל (ערוץ 2).
+
+## 2. מהמייל (Gmail)
+חיפוש בתיבה של הבעלים אחת לשבוע:
+
+| ספק | שאילתת Gmail | מה מחלצים |
+|---|---|---|
+| Supabase | `from:supabase.com (invoice OR receipt)` | סכום, תאריך, מספר חשבונית, שם הארגון |
+| Vercel | `from:vercel.com (invoice OR receipt)` | סכום, תאריך, מספר חשבונית, שם הצוות |
+| Anthropic (Claude) | `(from:anthropic.com OR from:stripe.com) receipt` | סכום, תאריך, מספר קבלה |
+| GitHub | `from:github.com (receipt OR invoice)` | סכום, תאריך |
+| אחר | `subject:(invoice OR receipt OR חשבונית) newer_than:40d` | ספק, סכום, תאריך |
+
+כל פריט נשלח ל-`POST /billing/expenses/import` עם `external_id` = מזהה ההודעה (או מזהה החיוב ב-Vercel). הייבוא **אידמפוטנטי**: אותו מזהה לא ייכנס פעמיים, ולכן אפשר למשוך חלון חופף (40 יום) בכל ריצה.
+
+```json
+{ "workspace_id": "ws_537ca9c4f75f4fc9",
+  "items": [{ "external_id": "19ec…", "vendor": "supabase", "name": "Supabase Pro – lironbek's Org", "amount": 25, "currency": "USD",
+              "expense_date": "2026-11-03", "invoice_number": "INV-…", "url": "https://mail.google.com/…", "project_hint": "nevemichael", "source": "gmail" }] }
+```
+
+הקטגוריה נקבעת מהספק (Supabase → דאטהבייס, Vercel → תשתית, Claude/OpenAI/GitHub → תוכנה), ההמרה לש"ח לפי שער היום, והלוגו של הספק מופיע בטבלה עם קישור לחשבונית.
+
+## ריצה מתוזמנת
+משימה מתוזמנת בחשבון ה-Claude של הבעלים רצה אחת לשבוע: מושכת מ-Vercel (API) ומה-Gmail, שולחת ל-import, ומדווחת כמה נוספו. הדרישה היחידה: חיבור ה-Gmail ב-claude.ai צריך להיות של תיבת הדואר שמקבלת את החשבוניות (`lironbek88@gmail.com`). כרגע החיבור הוא לתיבה `7015gdud@gmail.com`, ולכן ערוץ המייל ריק עד שהחיבור יוחלף.
+
+## ידני
+אפשר תמיד להוסיף הוצאה ידנית בדף "הוצאות", או לייבא קובץ דרך אותו endpoint.

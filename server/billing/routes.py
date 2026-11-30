@@ -49,6 +49,7 @@ from .models import (
     CustomerPatch,
     EmployeeIn,
     EmployeePatch,
+    ExpenseImportIn,
     ExpenseIn,
     ExpensePatch,
     ExternalUpdateIn,
@@ -1150,3 +1151,43 @@ def billing_insights(workspace_id: Optional[str] = None, p: Principal = Depends(
                     "unpaid_total": d["insights"]["metrics"]["unpaid_total"]})
     out.sort(key=lambda x: (-sum(1 for f in x["findings"] if f["level"] == "warn"), -x["unbilled_minutes"]))
     return out
+
+
+VENDOR_CATEGORY = {"supabase": "database", "vercel": "infra", "anthropic": "software", "openai": "software", "github": "software", "google": "software",
+                   "lovable": "software", "cloudflare": "infra", "aws": "infra", "render": "infra", "twilio": "software", "green-api": "software"}
+VENDOR_NAMES = {"supabase": "Supabase", "vercel": "Vercel", "anthropic": "Anthropic (Claude)", "openai": "OpenAI", "github": "GitHub", "google": "Google",
+                "lovable": "Lovable", "cloudflare": "Cloudflare", "aws": "AWS", "green-api": "Green API"}
+
+
+@router.post("/expenses/import")
+def import_expenses(body: ExpenseImportIn, p: Principal = Depends(current_principal)):
+    """Vendor invoices pulled from the accounts (Vercel API) or from the
+    mailbox. Idempotent: an item whose external_id was already imported is
+    skipped, so the pull can run on a schedule over an overlapping window."""
+    ws = body.workspace_id
+    require_workspace(p, ws, WS_EDITOR)
+    store, org = _store(), p.organization_id
+    known = {e.get("legacy_id") for e in store.list("bl_expenses", organization_id=org, workspace_id=ws) if e.get("legacy_id")}
+    settings = engine.settings_for(store, org, ws)
+    inserted, skipped, errors = 0, 0, []
+    for it in body.items:
+        key = f"inv:{it.vendor}:{it.external_id}"
+        if key in known:
+            skipped += 1
+            continue
+        _enum(it.currency.upper(), CURRENCIES, "currency")
+        vendor = it.vendor.lower().strip()
+        d = engine.to_date(it.expense_date)
+        if not d:
+            errors.append({"external_id": it.external_id, "error": "invalid date"})
+            continue
+        rate, src = engine.fx_rate(store, org, it.currency.upper(), d, settings)
+        store.insert("bl_expenses", {"id": new_id("exp"), "organization_id": org, "workspace_id": ws, "name": it.name[:200], "amount": engine.money(it.amount),
+                                     "currency": it.currency.upper(), "rate_used": rate, "rate_source": src, "amount_ils": engine.money(it.amount * rate),
+                                     "category": VENDOR_CATEGORY.get(vendor, "other"), "expense_date": d.isoformat(), "description": it.description[:2000],
+                                     "recurring": True, "legacy_id": key, "vendor": vendor, "vendor_label": VENDOR_NAMES.get(vendor, it.vendor),
+                                     "invoice_number": it.invoice_number, "invoice_url": it.url, "project_hint": it.project_hint, "source": it.source, "created_at": iso()})
+        known.add(key)
+        inserted += 1
+    audit(p, "billing.expenses.import", detail=f"{ws} inserted={inserted} skipped={skipped} errors={len(errors)}")
+    return {"inserted": inserted, "skipped": skipped, "errors": errors}

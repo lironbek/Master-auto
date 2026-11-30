@@ -317,3 +317,20 @@ def test_customer_projects_and_insights(client):
     assert any(f["level"] == "warn" for f in ins["findings"])
     board = client.get(f"/billing/insights?workspace_id={ws}", headers=h).json()
     assert board[0]["customer_name"] == "נווה מיכאל" and board[0]["unbilled_minutes"] == 90 and board[0]["findings"]
+
+
+def test_expense_import_is_idempotent_and_categorised(client):
+    h = _login(client)
+    ws = _ws(client, h)
+    items = [{"external_id": "ch_1", "vendor": "vercel", "name": "Vercel Pro", "amount": 20, "currency": "USD", "expense_date": "2026-11-01", "url": "https://vercel.com/inv/1", "source": "vercel_api"},
+             {"external_id": "msg_2", "vendor": "supabase", "name": "Supabase Pro", "amount": 25, "currency": "USD", "expense_date": "2026-11-03", "invoice_number": "INV-7", "source": "gmail"},
+             {"external_id": "msg_3", "vendor": "anthropic", "name": "Claude API", "amount": 12.5, "currency": "USD", "expense_date": "bad-date", "source": "gmail"}]
+    r = client.post("/billing/expenses/import", json={"workspace_id": ws, "items": items}, headers=h).json()
+    assert r["inserted"] == 2 and r["skipped"] == 0 and r["errors"][0]["external_id"] == "msg_3"
+    rows = client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json()
+    by = {e["vendor"]: e for e in rows}
+    assert by["vercel"]["category"] == "infra" and by["vercel"]["amount_ils"] == 74.0 and by["vercel"]["recurring"] and by["vercel"]["invoice_url"]
+    assert by["supabase"]["category"] == "database" and by["supabase"]["vendor_label"] == "Supabase" and by["supabase"]["invoice_number"] == "INV-7"
+    r2 = client.post("/billing/expenses/import", json={"workspace_id": ws, "items": items[:2]}, headers=h).json()
+    assert r2["inserted"] == 0 and r2["skipped"] == 2
+    assert len(client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json()) == 2
