@@ -792,22 +792,38 @@ def export_charges(workspace_id: str, period: Optional[str] = None, p: Principal
 
 @router.get("/reports/hours")
 def report_hours(workspace_id: str, customer_id: Optional[str] = None, from_: Optional[str] = Query(default=None, alias="from"), to: Optional[str] = None,
-                 format: str = "json", p: Principal = Depends(current_principal)):
+                 format: str = "json", group_by: str = "category", p: Principal = Depends(current_principal)):
+    """Customer time report: entries grouped by the customer's categories
+    (department / group of the ticket), by ticket or by employee. Time only,
+    no amounts: this is what the customer receives."""
     require_workspace(p, workspace_id)
+    _enum(group_by, engine.GROUPINGS, "group_by")
     start = engine.to_date(from_) if from_ else None
     end = engine.to_date(to) if to else None
     rep = engine.hours_report(_store(), p.organization_id, workspace_id, customer_id=customer_id, start=start, end=end)
+    rep["groups"] = engine.group_entries(rep["entries"], group_by)
+    rep["group_by"] = group_by
     customer = _store().get("bl_customers", customer_id, organization_id=p.organization_id) if customer_id else None
     cname = customer["name"] if customer else "כל הלקוחות"
+    hm = lambda m: f"{m // 60}:{m % 60:02d}"
     if format == "xlsx":
-        data = exports.xlsx([("דוח שעות", ["תאריך", "קריאה", "כותרת", "לקוח", "מטפל", "תיאור", "דקות"],
-                              [[r["entry_date"], r["ticket_number"], r["ticket_title"], r["customer_name"], r["employee_name"], r["description"], r["minutes"]] for r in rep["entries"]]),
-                             ("לפי מטפל", ["מטפל", "דקות"], [[x["employee_name"], x["minutes"]] for x in rep["by_employee"]])])
+        head = {"category": "קטגוריה", "ticket": "קריאה", "employee": "מטפל"}.get(group_by, "")
+        rows: list[list] = [["דוח פירוט עדכוני טיפול"], ["לקוח:", cname], ["תקופה:", f"{from_ or ''} - {to or ''}"], ["סה\"כ:", hm(rep["total_minutes"]), f"{len(rep['entries'])} עדכונים"], []]
+        for g in rep["groups"]:
+            if g.get("name"):
+                rows.append([f"{head}: {g['name']}", "", "", "", "", hm(g["minutes"])])
+            rows.append(["תאריך", "קריאה", "מבקש", "מטפל", "תיאור הטיפול", "זמן"])
+            for r in g["entries"]:
+                rows.append([r["entry_date"], (f"#{r['source_id']} · " if r.get("source_id") else "") + r["ticket_title"], r.get("contact_person", ""), r["employee_name"], r["description"], hm(r["minutes"])])
+            rows.append(["", "", "", "", f"סה\"כ {g.get('name', '')}", hm(g["minutes"])])
+            rows.append([])
+        rows.append(["", "", "", "", "סה\"כ זמן טיפול", hm(rep["total_minutes"])])
+        data = exports.xlsx([("דוח טיפול", [cname, "", "", "", "", ""], rows)])
         return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": f"attachment; filename=hours_{from_ or ''}_{to or ''}.xlsx"})
+                        headers={"Content-Disposition": f"attachment; filename=report_{from_ or ''}_{to or ''}.xlsx"})
     if format == "html":
         settings = engine.settings_for(_store(), p.organization_id, workspace_id)
-        return HTMLResponse(exports.hours_html(rep, cname, from_ or "", to or "", settings.get("business") or {}))
+        return HTMLResponse(exports.hours_html(rep, cname, from_ or "", to or "", settings.get("business") or {}, group_by=group_by, groups=rep["groups"]))
     return {**rep, "customer_name": cname}
 
 

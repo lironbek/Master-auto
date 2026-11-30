@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import html
 from io import BytesIO
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 Row = dict[str, Any]
 
@@ -51,6 +51,8 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:24px 0 8px;color:#3341
 .muted{color:#64748b;font-size:12px}.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px}
 table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:right;background:#f1f5f9;padding:8px;border-bottom:1px solid #cbd5e1;font-weight:600}
 td{padding:8px;border-bottom:1px solid #e2e8f0;vertical-align:top}.num{direction:ltr;text-align:left;white-space:nowrap}
+.summary{display:flex;gap:24px;margin:12px 0 20px;padding:12px 16px;background:#f8fafc;border-radius:12px}.summary .big{font-size:22px;font-weight:700}
+.sub td{background:#f8fafc;font-weight:600}h2 .badge{margin-inline-start:8px;font-weight:400}
 .totals{margin-top:16px;margin-inline-start:auto;width:320px}.totals td{border:0;padding:4px 8px}.totals .grand{font-weight:700;font-size:15px;border-top:2px solid #0f172a}
 .badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;background:#f1f5f9}
 @media print{body{padding:12mm}.noprint{display:none}}
@@ -105,19 +107,44 @@ def charge_html(charge: Row, lines: list[Row], customer: Row, business: Row, per
     return page(f"חיוב {customer.get('name', '')} {period_label}", body)
 
 
-def hours_html(report: Row, customer_name: str, start: str, end: str, business: Row) -> str:
-    rows = "".join(
-        f"<tr><td class='num'>{_e(r['entry_date'])}</td><td>{_e(r.get('ticket_number'))} · {_e(r['ticket_title'])}</td><td>{_e(r['employee_name'])}</td>"
-        f"<td>{_e(r['description'])}</td><td class='num'>{r['minutes'] // 60}:{r['minutes'] % 60:02d}</td></tr>" for r in report["entries"])
-    emp = "".join(f"<tr><td>{_e(x['employee_name'])}</td><td class='num'>{x['minutes'] // 60}:{x['minutes'] % 60:02d}</td></tr>" for x in report["by_employee"])
+def _hm(minutes: int) -> str:
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def hours_html(report: Row, customer_name: str, start: str, end: str, business: Row, *, group_by: str = "category", groups: Optional[list[Row]] = None) -> str:
+    """Customer-facing time report, in the layout of the old system (no
+    amounts): header, summary, one section per category with its subtotal."""
+    from datetime import date as _date
+    groups = groups if groups is not None else report.get("groups") or []
+    head = {"category": "קטגוריה", "ticket": "קריאה", "employee": "מטפל"}.get(group_by, "")
+    sections = []
+    for g in groups:
+        rows = "".join(
+            f"<tr><td class='num'>{_e(_d(r['entry_date']))}</td><td>{_e(('#' + r['source_id'] + ' · ') if r.get('source_id') else '')}{_e(r['ticket_title'])}"
+            f"{('<div class=muted>' + _e(r['contact_person']) + '</div>') if r.get('contact_person') else ''}</td>"
+            f"<td>{_e(r['employee_name'])}</td><td>{_e(r['description'])}</td><td class='num'>{_hm(r['minutes'])}</td></tr>" for g_r in [g] for r in g_r["entries"])
+        title = f"<h2>{_e(head)}: {_e(g['name'])} <span class='badge'>{len(g['entries'])} עדכונים · {_hm(g['minutes'])} שעות</span></h2>" if g.get("name") else "<h2>פירוט עדכוני הטיפול</h2>"
+        sections.append(f"{title}<table><thead><tr><th style='width:90px'>תאריך</th><th style='width:26%'>קריאה</th><th style='width:90px'>מטפל</th><th>תיאור הטיפול</th><th style='width:70px'>זמן</th></tr></thead>"
+                        f"<tbody>{rows}</tbody><tfoot><tr class='sub'><td colspan='4'>סה\"כ {_e(g['name']) if g.get('name') else ''}</td><td class='num'>{_hm(g['minutes'])}</td></tr></tfoot></table>")
     tm = report["total_minutes"]
     body = f"""
 <div class='head'>
-  <div><h1>דוח שעות טיפול</h1><div class='muted'>{_e(business.get('name', ''))}</div></div>
-  <div style='text-align:left'><div><strong>{_e(customer_name)}</strong></div><div class='muted'>{_e(start)} עד {_e(end)}</div>
-  <div style='font-size:18px;font-weight:700'>{tm // 60}:{tm % 60:02d} שעות</div></div>
+  <div><h1>דוח פירוט עדכוני טיפול</h1><div class='muted'>{_e(business.get('name', ''))}</div></div>
+  <div style='text-align:left'><div><strong>לקוח: {_e(customer_name)}</strong></div><div class='muted'>תקופה: {_e(_d(start))} עד {_e(_d(end))}</div><div class='muted'>תאריך הדפסה: {_e(_d(_date.today().isoformat()))}</div></div>
 </div>
-<table><thead><tr><th>תאריך</th><th>קריאה</th><th>מטפל</th><th>תיאור</th><th>זמן</th></tr></thead><tbody>{rows}</tbody></table>
-<h2>לפי מטפל</h2><table class='totals'>{emp}</table>
+<div class='summary'>
+  <div><div class='big'>{tm // 60}</div><div class='muted'>שעות</div></div>
+  <div><div class='big'>{tm % 60}</div><div class='muted'>דקות נוספות</div></div>
+  <div><div class='big'>{len(report['entries'])}</div><div class='muted'>עדכונים</div></div>
+  <div><div class='big'>{report.get('tickets', len(report.get('by_ticket', [])))}</div><div class='muted'>קריאות</div></div>
+  <div><div class='big'>{len([g for g in groups if g.get('name')])}</div><div class='muted'>{_e(head) or 'קבוצות'}</div></div>
+</div>
+{''.join(sections) if report['entries'] else "<p class='muted'>לא נמצאו עדכוני זמן טיפול בתקופה הנבחרת</p>"}
+<table class='totals'><tr class='grand'><td>סה\"כ זמן טיפול בתקופה</td><td class='num'>{_hm(tm)} שעות</td></tr></table>
 """
-    return page(f"דוח שעות {customer_name}", body)
+    return page(f"דוח טיפול {customer_name} {start} {end}", body)
+
+
+def _d(iso: str) -> str:
+    s = str(iso or "")[:10]
+    return f"{s[8:10]}/{s[5:7]}/{s[0:4]}" if len(s) == 10 else s

@@ -103,11 +103,18 @@ def test_customers_products_subscriptions_and_monthly_charges(client):
     x = client.get(f"/billing/exports/charges.xlsx?workspace_id={ws}&period=2026-11", headers=h)
     assert x.status_code == 200 and x.content[:2] == b"PK"
 
-    # hours report
+    # customer time report: grouped by the customer's categories, time only
+    client.patch(f"/billing/tickets/{tkt['id']}", json={"group_name": "בנק שעות"}, headers=h)
     rep = client.get(f"/billing/reports/hours?workspace_id={ws}&customer_id={cust['id']}&from=2026-11-01&to=2026-11-30", headers=h).json()
-    assert rep["total_minutes"] == 90 and rep["by_employee"][0]["employee_name"] == "לירון"
+    assert rep["total_minutes"] == 90 and rep["by_employee"][0]["employee_name"] == "לירון" and rep["tickets"] == 1
+    assert rep["group_by"] == "category" and rep["groups"][0]["name"] == "בנק שעות" and rep["groups"][0]["minutes"] == 90 and len(rep["groups"][0]["entries"]) == 2
+    assert rep["groups"][0]["entries"][0]["entry_date"] <= rep["groups"][0]["entries"][1]["entry_date"]          # chronological inside a section
+    by_t = client.get(f"/billing/reports/hours?workspace_id={ws}&group_by=ticket", headers=h).json()
+    assert by_t["groups"][0]["name"].endswith("מדפסת")
+    assert client.get(f"/billing/reports/hours?workspace_id={ws}&group_by=bogus", headers=h).status_code == 422
     assert client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-11-01&to=2026-11-30&format=xlsx", headers=h).content[:2] == b"PK"
-    assert "דוח שעות" in client.get(f"/billing/reports/hours?workspace_id={ws}&format=html", headers=h).text
+    html = client.get(f"/billing/reports/hours?workspace_id={ws}&customer_id={cust['id']}&format=html", headers=h).text
+    assert "דוח פירוט עדכוני טיפול" in html and "קטגוריה: בנק שעות" in html and "₪" not in html
 
     # dashboard + customer detail + activities
     ov = client.get(f"/billing/overview?workspace_id={ws}", headers=h).json()

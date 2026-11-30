@@ -222,11 +222,13 @@ def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start:
         d = to_date(te.get("entry_date"))
         if (start and d and d < start) or (end and d and d > end):
             continue
+        src = t.get("source") or {}
         rows.append({"id": te["id"], "entry_date": str(te.get("entry_date"))[:10], "ticket_id": t["id"], "ticket_number": t.get("number"),
-                     "ticket_title": t["title"], "customer_id": t["customer_id"], "customer_name": customers.get(t["customer_id"], ""),
+                     "source_id": src.get("id") or "", "ticket_title": t["title"], "customer_id": t["customer_id"], "customer_name": customers.get(t["customer_id"], ""),
+                     "group_name": t.get("group_name") or "", "contact_person": t.get("contact_person") or "",
                      "employee_name": employees.get(te.get("employee_id") or "", ""), "minutes": int(te.get("minutes") or 0),
                      "description": te.get("description") or t.get("description") or "", "billed": bool(te.get("billed_charge_id"))})
-    rows.sort(key=lambda r: (r["entry_date"], r["ticket_number"] or 0), reverse=True)
+    rows.sort(key=lambda r: (r["entry_date"], r["ticket_number"] or 0))
     total = sum(r["minutes"] for r in rows)
     by_employee: dict[str, int] = {}
     by_ticket: dict[str, dict] = {}
@@ -234,9 +236,30 @@ def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start:
         by_employee[r["employee_name"] or "—"] = by_employee.get(r["employee_name"] or "—", 0) + r["minutes"]
         bt = by_ticket.setdefault(r["ticket_id"], {"ticket_id": r["ticket_id"], "ticket_number": r["ticket_number"], "ticket_title": r["ticket_title"], "minutes": 0})
         bt["minutes"] += r["minutes"]
-    return {"entries": rows, "total_minutes": total, "total_hours": round(total / 60, 2),
+    return {"entries": rows, "total_minutes": total, "total_hours": round(total / 60, 2), "tickets": len(by_ticket),
             "by_employee": [{"employee_name": k, "minutes": v} for k, v in sorted(by_employee.items(), key=lambda x: -x[1])],
-            "by_ticket": sorted(by_ticket.values(), key=lambda x: -x["minutes"])}
+            "by_ticket": sorted(by_ticket.values(), key=lambda x: -x["minutes"]),
+            "groups": group_entries(rows, "category")}
+
+
+GROUPINGS = ("category", "ticket", "employee", "none")
+
+
+def group_entries(rows: list[Row], group_by: str) -> list[Row]:
+    """Sections for the customer-facing report: the customer's own categories
+    (the ticket's department / group), tickets, or employees. Each section
+    carries its subtotal; entries inside stay in date order."""
+    if group_by == "none":
+        return [{"key": "", "name": "", "minutes": sum(r["minutes"] for r in rows), "entries": rows}]
+    key = {"category": lambda r: r["group_name"] or "ללא קטגוריה", "ticket": lambda r: f"{r['ticket_number']} {r['ticket_title']}".strip(),
+           "employee": lambda r: r["employee_name"] or "ללא מטפל"}.get(group_by) or (lambda r: r["group_name"] or "ללא קטגוריה")
+    groups: dict[str, Row] = {}
+    for r in rows:
+        k = key(r)
+        g = groups.setdefault(k, {"key": k, "name": k, "minutes": 0, "entries": []})
+        g["minutes"] += r["minutes"]
+        g["entries"].append(r)
+    return sorted(groups.values(), key=lambda g: (-g["minutes"], g["name"]))
 
 
 # --- activities feed ----------------------------------------------------------
