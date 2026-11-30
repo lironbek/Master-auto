@@ -84,7 +84,9 @@ def test_usage_bad_token_metric_and_cross_workspace_client(client):
     assert client.post("/cc/usage", json=ok, headers={"X-Report-Token": "nope"}).status_code == 401
     ws2 = client.post("/cc/workspaces", json={"name": "W2"}, headers=h).json()
     c2 = client.post("/cc/clients", json={"workspace_id": ws2["id"], "name": "Other"}, headers=h).json()
-    assert client.post("/cc/projects", json={"workspace_id": ws["id"], "name": "P", "client_id": c2["id"]}, headers=h).status_code == 422
+    # a client from another workspace the caller can see is allowed (the client is a business entity); an unknown one is not
+    assert client.post("/cc/projects", json={"workspace_id": ws["id"], "name": "P", "client_id": c2["id"]}, headers=h).status_code == 200
+    assert client.post("/cc/projects", json={"workspace_id": ws["id"], "name": "P2", "client_id": "cli_missing"}, headers=h).status_code == 422
     assert client.post("/cc/clients", json={"workspace_id": ws2["id"], "name": "other"}, headers=h).status_code == 409
 
 
