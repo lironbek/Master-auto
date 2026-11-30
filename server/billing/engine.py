@@ -210,11 +210,28 @@ def recompute(store, org: str, charge: Row) -> Row:
 
 # --- hours report -------------------------------------------------------------
 
-def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start: Optional[date], end: Optional[date]) -> dict[str, Any]:
+SOURCES = ("customer_system", "legacy", "manual")
+
+
+def ticket_source(t: Row) -> str:
+    """Where a ticket came from. Internal information: shown to the operator,
+    never printed on the customer's report."""
+    src = t.get("source") or {}
+    if isinstance(src, dict) and src.get("kind"):
+        return "customer_system"
+    if t.get("legacy_id"):
+        return "legacy"
+    return "manual"
+
+
+def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start: Optional[date], end: Optional[date],
+                 category: Optional[str] = None, source: Optional[str] = None, q: Optional[str] = None) -> dict[str, Any]:
     tickets = {t["id"]: t for t in store.list("bl_tickets", organization_id=org, workspace_id=ws)}
     employees = {e["id"]: e["name"] for e in store.list("bl_employees", organization_id=org, workspace_id=ws)}
     customers = {c["id"]: c["name"] for c in store.list("bl_customers", organization_id=org, workspace_id=ws)}
     rows = []
+    categories: set[str] = set()
+    needle = (q or "").strip().lower()
     for te in store.list("bl_time_entries", organization_id=org, workspace_id=ws):
         t = tickets.get(te["ticket_id"])
         if not t or (customer_id and t["customer_id"] != customer_id):
@@ -222,12 +239,25 @@ def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start:
         d = to_date(te.get("entry_date"))
         if (start and d and d < start) or (end and d and d > end):
             continue
+        group = t.get("group_name") or ""
+        categories.add(group)
+        if category is not None and category != "" and group != category:
+            continue
+        if category == "" and group:          # explicit "" = entries without a category
+            pass
+        kind = ticket_source(t)
+        if source and kind != source:
+            continue
         src = t.get("source") or {}
-        rows.append({"id": te["id"], "entry_date": str(te.get("entry_date"))[:10], "ticket_id": t["id"], "ticket_number": t.get("number"),
-                     "source_id": src.get("id") or "", "ticket_title": t["title"], "customer_id": t["customer_id"], "customer_name": customers.get(t["customer_id"], ""),
-                     "group_name": t.get("group_name") or "", "contact_person": t.get("contact_person") or "",
-                     "employee_name": employees.get(te.get("employee_id") or "", ""), "minutes": int(te.get("minutes") or 0),
-                     "description": te.get("description") or t.get("description") or "", "billed": bool(te.get("billed_charge_id"))})
+        row = {"id": te["id"], "entry_date": str(te.get("entry_date"))[:10], "ticket_id": t["id"], "ticket_number": t.get("number"),
+               "source_id": (src.get("id") if isinstance(src, dict) else "") or "", "source": kind, "ticket_title": t["title"],
+               "customer_id": t["customer_id"], "customer_name": customers.get(t["customer_id"], ""),
+               "group_name": group, "contact_person": t.get("contact_person") or "",
+               "employee_name": employees.get(te.get("employee_id") or "", ""), "minutes": int(te.get("minutes") or 0),
+               "description": te.get("description") or t.get("description") or "", "billed": bool(te.get("billed_charge_id"))}
+        if needle and needle not in f"{row['ticket_title']} {row['description']} {row['contact_person']} {row['customer_name']} {row['ticket_number']} {row['source_id']}".lower():
+            continue
+        rows.append(row)
     rows.sort(key=lambda r: (r["entry_date"], r["ticket_number"] or 0))
     total = sum(r["minutes"] for r in rows)
     by_employee: dict[str, int] = {}
@@ -239,10 +269,19 @@ def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start:
     return {"entries": rows, "total_minutes": total, "total_hours": round(total / 60, 2), "tickets": len(by_ticket),
             "by_employee": [{"employee_name": k, "minutes": v} for k, v in sorted(by_employee.items(), key=lambda x: -x[1])],
             "by_ticket": sorted(by_ticket.values(), key=lambda x: -x["minutes"]),
-            "groups": group_entries(rows, "category")}
+            "categories": sorted(c for c in categories if c), "groups": group_entries(rows, "category")}
 
 
-GROUPINGS = ("category", "ticket", "employee", "none")
+GROUPINGS = ("category", "ticket", "employee", "customer", "month", "none")
+GROUP_HEAD = {"category": "קטגוריה", "ticket": "קריאה", "employee": "מטפל", "customer": "לקוח", "month": "חודש"}
+HE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
+
+
+def month_label(ym: str) -> str:
+    try:
+        return f"{HE_MONTHS[int(ym[5:7]) - 1]} {ym[:4]}"
+    except (ValueError, IndexError):
+        return ym
 
 
 def group_entries(rows: list[Row], group_by: str) -> list[Row]:
@@ -252,13 +291,16 @@ def group_entries(rows: list[Row], group_by: str) -> list[Row]:
     if group_by == "none":
         return [{"key": "", "name": "", "minutes": sum(r["minutes"] for r in rows), "entries": rows}]
     key = {"category": lambda r: r["group_name"] or "ללא קטגוריה", "ticket": lambda r: f"{r['ticket_number']} {r['ticket_title']}".strip(),
-           "employee": lambda r: r["employee_name"] or "ללא מטפל"}.get(group_by) or (lambda r: r["group_name"] or "ללא קטגוריה")
+           "employee": lambda r: r["employee_name"] or "ללא מטפל", "customer": lambda r: r.get("customer_name") or "ללא לקוח",
+           "month": lambda r: month_label(r["entry_date"][:7])}.get(group_by) or (lambda r: r["group_name"] or "ללא קטגוריה")
     groups: dict[str, Row] = {}
     for r in rows:
         k = key(r)
         g = groups.setdefault(k, {"key": k, "name": k, "minutes": 0, "entries": []})
         g["minutes"] += r["minutes"]
         g["entries"].append(r)
+    if group_by == "month":      # chronological, like the entries inside
+        return sorted(groups.values(), key=lambda g: g["entries"][0]["entry_date"][:7])
     return sorted(groups.values(), key=lambda g: (-g["minutes"], g["name"]))
 
 

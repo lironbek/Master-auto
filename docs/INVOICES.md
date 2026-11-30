@@ -34,5 +34,19 @@
 ## ריצה מתוזמנת
 משימה מתוזמנת בחשבון ה-Claude של הבעלים רצה אחת לשבוע: מושכת מ-Vercel (API) ומה-Gmail, שולחת ל-import, ומדווחת כמה נוספו. הדרישה היחידה: חיבור ה-Gmail ב-claude.ai צריך להיות של תיבת הדואר שמקבלת את החשבוניות (`lironbek88@gmail.com`). כרגע החיבור הוא לתיבה `7015gdud@gmail.com`, ולכן ערוץ המייל ריק עד שהחיבור יוחלף.
 
+## הטקסט למשימה המתוזמנת ב-claude.ai
+יוצרים ב-claude.ai משימה מתוזמנת (Routine) שבועית, מסמנים בה את המחברים **Gmail** ו-**Vercel**, ומדביקים את ההנחיה הזו (להחליף את `<REPORT_TOKEN>` בטוקן הדיווח של המרחב "חיוב ושירות", שמתקבל מכפתור "טוקן דיווח" במרחב או מ-`POST /cc/workspaces/<ws>/report-token`):
+
+```
+You are the weekly vendor-invoice importer for the Control Center billing module (API https://master-auto-api.vercel.app). Find every vendor invoice/receipt email of the last 45 days in the connected Gmail mailbox and import it as an expense. Work autonomously; finish with a short Hebrew summary.
+1. Search Gmail with each query (add newer_than:45d) and read every matching thread in full to extract amount, currency, invoice date, invoice number, vendor, org/project name and the message viewUrl:
+   from:supabase.com (invoice OR receipt OR payment) | from:vercel.com (invoice OR receipt) | (from:anthropic.com OR from:stripe.com OR from:claude.com) (receipt OR invoice OR payment) | from:github.com (receipt OR invoice OR payment) | from:openai.com (receipt OR invoice) | subject:(invoice OR receipt OR חשבונית OR קבלה) -from:supabase.com -from:vercel.com -from:anthropic.com -from:stripe.com -from:github.com
+   If `newer_than:7d` returns no threads at all, the connector is linked to the wrong mailbox: stop and report exactly that.
+2. Build one item per invoice message: {"workspace_id":"ws_537ca9c4f75f4fc9","items":[{"external_id":"<gmail message id>","vendor":"supabase|vercel|anthropic|github|openai|<sender domain>","name":"Supabase Pro – <org>","amount":25,"currency":"USD","expense_date":"YYYY-MM-DD","invoice_number":"...","url":"<viewUrl>","project_hint":"<project/org if any>","description":"<one line>","source":"gmail"}]}
+   Vercel usage is already pulled by the server from the API; include Vercel emails only when they carry an invoice number.
+3. POST it to https://master-auto-api.vercel.app/billing/expenses/import/external with headers Content-Type: application/json and X-Report-Token: <REPORT_TOKEN>. The import is idempotent. If *.vercel.app is unreachable from your environment, use the Vercel connector: create a sandbox (create_sandboxes_v4, teamId team_yDRGpjwRRbNYo89s6eLFJpGm, projectId prj_RqDNVTcbmEFnwCj2f0HUAfoP9sYd, networkPolicy mode allow-all, persistent false, timeout 600000) and run `node -e` with fetch() for the POST, then read the command logs.
+4. Report in Hebrew: invoices found per vendor, inserted vs skipped, errors, and anything that looked like an invoice but could not be parsed (subject + date).
+```
+
 ## ידני
 אפשר תמיד להוסיף הוצאה ידנית בדף "הוצאות", או לייבא קובץ דרך אותו endpoint.

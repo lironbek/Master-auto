@@ -396,3 +396,25 @@ def test_expense_import_with_report_token(client):
     assert r2["skipped"] == 1
     rows = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e["vendor"] == "supabase"]
     assert len(rows) == 1 and rows[0]["category"] == "database"
+
+
+def test_hours_report_filters_and_source_hidden_from_customer(client):
+    h = _login(client)
+    ws = _ws(client, h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "לקוח א"}, headers=h).json()
+    t1 = client.post("/billing/tickets", json={"workspace_id": ws, "customer_id": cust["id"], "title": "מדפסת", "group_name": "הנהלה", "opened_at": "2026-11-03T08:00:00+00:00", "initial_minutes": 30}, headers=h).json()
+    t2 = client.post("/billing/tickets", json={"workspace_id": ws, "customer_id": cust["id"], "title": "רשת", "group_name": "כיתות", "opened_at": "2026-10-20T08:00:00+00:00", "initial_minutes": 90}, headers=h).json()
+    assert t1["id"] and t2["id"]
+    from cc.service import get_store
+    get_store().update("bl_tickets", t2["id"], organization_id=t2["organization_id"], patch={"legacy_id": "nm:7", "source": {"kind": "postgres", "id": "7"}})
+    rep = client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30", headers=h).json()
+    assert rep["total_minutes"] == 120 and rep["categories"] == ["הנהלה", "כיתות"]
+    assert client.get(f"/billing/reports/hours?workspace_id={ws}&month=2026-11", headers=h).json()["total_minutes"] == 30
+    assert client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&category=כיתות", headers=h).json()["total_minutes"] == 90
+    assert client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&q=מדפסת", headers=h).json()["total_minutes"] == 30
+    assert client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&source=manual", headers=h).json()["total_minutes"] == 30
+    bym = client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&group_by=month", headers=h).json()
+    assert [g["name"] for g in bym["groups"]] == ["אוקטובר 2026", "נובמבר 2026"] and bym["groups"][0]["minutes"] == 90
+    assert client.get(f"/billing/reports/hours?workspace_id={ws}&month=2026-13", headers=h).status_code == 422
+    html = client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&format=html", headers=h).text
+    assert "רשת" in html and "#7" not in html and "nm:7" not in html

@@ -116,11 +116,12 @@ def hours_html(report: Row, customer_name: str, start: str, end: str, business: 
     amounts): header, summary, one section per category with its subtotal."""
     from datetime import date as _date
     groups = groups if groups is not None else report.get("groups") or []
-    head = {"category": "קטגוריה", "ticket": "קריאה", "employee": "מטפל"}.get(group_by, "")
+    from .engine import GROUP_HEAD
+    head = GROUP_HEAD.get(group_by, "")
     sections = []
     for g in groups:
         rows = "".join(
-            f"<tr><td class='num'>{_e(_d(r['entry_date']))}</td><td>{_e(('#' + r['source_id'] + ' · ') if r.get('source_id') else '')}{_e(r['ticket_title'])}"
+            f"<tr><td class='num'>{_e(_d(r['entry_date']))}</td><td>{_e(r['ticket_title'])}"
             f"{('<div class=muted>' + _e(r['contact_person']) + '</div>') if r.get('contact_person') else ''}</td>"
             f"<td>{_e(r['employee_name'])}</td><td>{_e(r['description'])}</td><td class='num'>{_hm(r['minutes'])}</td></tr>" for g_r in [g] for r in g_r["entries"])
         title = f"<h2>{_e(head)}: {_e(g['name'])} <span class='badge'>{len(g['entries'])} עדכונים · {_hm(g['minutes'])} שעות</span></h2>" if g.get("name") else "<h2>פירוט עדכוני הטיפול</h2>"

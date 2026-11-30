@@ -794,29 +794,41 @@ def export_charges(workspace_id: str, period: Optional[str] = None, p: Principal
 
 @router.get("/reports/hours")
 def report_hours(workspace_id: str, customer_id: Optional[str] = None, from_: Optional[str] = Query(default=None, alias="from"), to: Optional[str] = None,
+                 month: Optional[str] = None, category: Optional[str] = None, source: Optional[str] = None, q: Optional[str] = None,
                  format: str = "json", group_by: str = "category", p: Principal = Depends(current_principal)):
     """Customer time report: entries grouped by the customer's categories
-    (department / group of the ticket), by ticket or by employee. Time only,
-    no amounts: this is what the customer receives."""
+    (department / group of the ticket), by ticket, employee, customer or
+    month. Filters: customer, period or month, category, ticket source
+    (internal) and free text. Time only, no amounts and no source markers:
+    this is what the customer receives."""
     require_workspace(p, workspace_id)
     _enum(group_by, engine.GROUPINGS, "group_by")
+    if source:
+        _enum(source, engine.SOURCES, "source")
+    if month:
+        try:
+            ms, me = engine.period_bounds(month)
+        except Exception:
+            raise HTTPException(status_code=422, detail="month must be YYYY-MM")
+        from_, to = ms.isoformat(), me.isoformat()
     start = engine.to_date(from_) if from_ else None
     end = engine.to_date(to) if to else None
-    rep = engine.hours_report(_store(), p.organization_id, workspace_id, customer_id=customer_id, start=start, end=end)
+    rep = engine.hours_report(_store(), p.organization_id, workspace_id, customer_id=customer_id, start=start, end=end,
+                              category=category if category not in (None, "*") else None, source=source or None, q=q)
     rep["groups"] = engine.group_entries(rep["entries"], group_by)
     rep["group_by"] = group_by
     customer = _store().get("bl_customers", customer_id, organization_id=p.organization_id) if customer_id else None
     cname = customer["name"] if customer else "כל הלקוחות"
     hm = lambda m: f"{m // 60}:{m % 60:02d}"
     if format == "xlsx":
-        head = {"category": "קטגוריה", "ticket": "קריאה", "employee": "מטפל"}.get(group_by, "")
+        head = engine.GROUP_HEAD.get(group_by, "")
         rows: list[list] = [["דוח פירוט עדכוני טיפול"], ["לקוח:", cname], ["תקופה:", f"{from_ or ''} - {to or ''}"], ["סה\"כ:", hm(rep["total_minutes"]), f"{len(rep['entries'])} עדכונים"], []]
         for g in rep["groups"]:
             if g.get("name"):
                 rows.append([f"{head}: {g['name']}", "", "", "", "", hm(g["minutes"])])
             rows.append(["תאריך", "קריאה", "מבקש", "מטפל", "תיאור הטיפול", "זמן"])
             for r in g["entries"]:
-                rows.append([r["entry_date"], (f"#{r['source_id']} · " if r.get("source_id") else "") + r["ticket_title"], r.get("contact_person", ""), r["employee_name"], r["description"], hm(r["minutes"])])
+                rows.append([r["entry_date"], r["ticket_title"], r.get("contact_person", ""), r["employee_name"], r["description"], hm(r["minutes"])])
             rows.append(["", "", "", "", f"סה\"כ {g.get('name', '')}", hm(g["minutes"])])
             rows.append([])
         rows.append(["", "", "", "", "סה\"כ זמן טיפול", hm(rep["total_minutes"])])
