@@ -18,6 +18,7 @@ from cc.secrets import SecretsUnavailable
 from cc.service import (
     WS_ADMIN,
     WS_EDITOR,
+    active_links,
     audit,
     get_in_workspace,
     iso,
@@ -31,7 +32,7 @@ from cc.service import (
 from pt_agent.api.auth import Principal, current_principal
 from pt_agent.storage import get_store
 
-from . import engine, exports, legacy, sources
+from . import engine, exports, insights, legacy, sources
 from .models import (
     CHARGE_STATUS,
     CURRENCIES,
@@ -237,8 +238,41 @@ def customer_detail(row_id: str, p: Principal = Depends(current_principal)):
                                            start=start, end=end, client_id=None, project_id=None, provider=None, interface=None)
         u = usage_engine.summarize(rows, {}, {})
         usage = {"totals": u["totals"], "by_provider": u["by_provider"]}
+    projects = _customer_projects(p, c)
+    entries = [e for e in store.list("bl_time_entries", organization_id=org, workspace_id=ws) if e["ticket_id"] in {t["id"] for t in tickets}]
+    costs = [x for pr in projects for x in store.list("cost_entries", organization_id=org, project_id=pr["id"])]
+    ins = insights.customer_insights(store, org, c, tickets=tickets, entries=entries, charges=charges, subscriptions=subs, projects=projects, costs=costs,
+                                     settings=engine.settings_for(store, org, ws))
     return {"customer": _customer_stats(p, [c])[0], "subscriptions": subs, "tickets": tickets, "charges": charges,
-            "hours_month": hours["total_minutes"], "usage_month": usage}
+            "hours_month": hours["total_minutes"], "usage_month": usage, "projects": projects, "insights": ins}
+
+
+def _customer_projects(p: Principal, c: Row) -> list[Row]:
+    """Control-center projects of this customer: those filed under its client,
+    plus the projects behind the products it subscribes to. Each comes with
+    its assets, health and this month's cost so the customer page shows
+    where the work actually lives."""
+    store, org = _store(), p.organization_id
+    visible = set(visible_workspace_ids(p))
+    product_projects = {pr.get("project_id") for s in store.list("bl_subscriptions", organization_id=org, customer_id=c["id"])
+                        for pr in [store.get("bl_products", s.get("product_id") or "", organization_id=org) or {}] if pr.get("project_id")}
+    out = []
+    month = now().strftime("%Y-%m")
+    for pr in store.list("cc_projects", organization_id=org):
+        if pr.get("status") == "archived" or pr["workspace_id"] not in visible:
+            continue
+        if (c.get("client_id") and pr.get("client_id") == c["client_id"]) or pr["id"] in product_projects:
+            links = active_links(store, org, project_id=pr["id"])
+            assets = [a for l in links for a in [store.get("cc_assets", l["asset_id"], organization_id=org)] if a and not a.get("removed_at")]
+            events = sorted(store.list("activity_events", organization_id=org, project_id=pr["id"]), key=lambda e: str(e.get("occurred_at")), reverse=True)
+            cost_month = sum(float(x.get("amount") or 0) for x in store.list("cost_entries", organization_id=org, project_id=pr["id"])
+                             if str(x.get("period_start") or x.get("created_at") or "")[:7] == month)
+            out.append({"id": pr["id"], "name": pr["name"], "description": pr.get("description", ""), "workspace_id": pr["workspace_id"],
+                        "last_scan_grade": pr.get("last_scan_grade"), "last_activity_at": events[0]["occurred_at"] if events else None,
+                        "last_failure": next((e for e in events[:10] if e.get("result") == "failure"), None) is not None,
+                        "cost_month_usd": round(cost_month, 2), "via": "client" if (c.get("client_id") and pr.get("client_id") == c["client_id"]) else "product",
+                        "assets": [{"id": a["id"], "name": a["name"], "provider": a["provider"], "kind": a["kind"], "url": a.get("url", ""), "environment": a.get("environment", "")} for a in assets]})
+    return out
 
 
 # --- products / services / employees -----------------------------------------
@@ -1082,4 +1116,21 @@ def sync_ticket_source(workspace_id: str, p: Principal = Depends(current_princip
     audit(p, "billing.source.sync", detail=f"{workspace_id} ok={out.get('ok')} " + " ".join(f"{k}={v}" for k, v in out.items() if isinstance(v, int)))
     if not out.get("ok"):
         raise HTTPException(status_code=502, detail=out.get("error", "sync failed"))
+    return out
+
+
+@router.get("/insights")
+def billing_insights(workspace_id: Optional[str] = None, p: Principal = Depends(current_principal)):
+    """Top findings per customer for the billing dashboard."""
+    store, org = _store(), p.organization_id
+    out = []
+    for c in list_in_workspaces(p, "bl_customers", workspace_id):
+        if c.get("status") == "closed":
+            continue
+        d = customer_detail(c["id"], p)
+        warns = [f for f in d["insights"]["findings"] if f["level"] == "warn"]
+        out.append({"customer_id": c["id"], "customer_name": c["name"], "findings": (warns or d["insights"]["findings"])[:3],
+                    "unbilled_minutes": d["insights"]["metrics"]["unbilled_minutes"], "open_tickets": d["insights"]["metrics"]["open_tickets"],
+                    "unpaid_total": d["insights"]["metrics"]["unpaid_total"]})
+    out.sort(key=lambda x: (-sum(1 for f in x["findings"] if f["level"] == "warn"), -x["unbilled_minutes"]))
     return out

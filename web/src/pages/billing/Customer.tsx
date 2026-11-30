@@ -4,9 +4,11 @@ import { api } from '../../api'
 import { Card, Empty, ErrorBox, Field, Spinner, Stat, Table } from '../../components/ui'
 import { fmtDate, metricLabel, qty, t, usageProvider } from '../../i18n'
 import { BrandTile } from '../../components/brand'
-import { chargeStatus, chargeTone, customerStatus, hhmm, ils, periodLabel, ticketStatus, ticketStatusTone, type BlCustomerDetail, type BlProduct, type BlService } from './types'
+import { BrandTile as ProviderTile } from '../../components/brand'
+import { chargeStatus, chargeTone, customerStatus, hhmm, ils, periodLabel, ticketStatus, ticketStatusTone, type BlCustomerDetail, type BlFinding, type BlProduct, type BlService } from './types'
+import { fmtRel } from '../../i18n'
 
-type Tab = 'subs' | 'tickets' | 'charges' | 'usage' | 'edit'
+type Tab = 'subs' | 'projects' | 'tickets' | 'charges' | 'usage' | 'edit'
 
 export default function BlCustomer() {
   const { id } = useParams()
@@ -69,7 +71,8 @@ export default function BlCustomer() {
         <Stat label="שעות טיפול החודש" value={hhmm(d.hours_month)} />
         <Stat label="ממתין לתשלום" value={ils(c.unpaid)} tone={c.unpaid ? 'rose' : 'slate'} />
       </div>
-      <div className="flex flex-wrap gap-2">{([['subs', 'מנויים'], ['tickets', 'קריאות'], ['charges', 'חיובים'], ['usage', 'שימוש API'], ['edit', 'עריכה']] as [Tab, string][]).map(([k, l]) => <button key={k} className={`btn-secondary ${tab === k ? '!bg-slate-800 !text-white' : ''}`} onClick={() => setTab(k)}>{l}</button>)}</div>
+      <InsightsCard d={d} onAction={a => { if (a.kind === 'generate') generate(); else if (a.kind === 'edit') setTab('edit'); else if (a.kind === 'subs') setTab('subs'); else if (a.kind === 'tickets') setTab('tickets'); else if (a.kind === 'charges') setTab('charges'); else if (a.kind === 'ticket' && a.ticket_id) window.location.href = `/billing/tickets/${a.ticket_id}` }} />
+      <div className="flex flex-wrap gap-2">{([['subs', 'מנויים'], ['projects', `פרויקטים (${d.projects.length})`], ['tickets', `קריאות (${d.tickets.length})`], ['charges', 'חיובים'], ['usage', 'שימוש API'], ['edit', 'עריכה']] as [Tab, string][]).map(([k, l]) => <button key={k} className={`btn-secondary ${tab === k ? '!bg-slate-800 !text-white' : ''}`} onClick={() => setTab(k)}>{l}</button>)}</div>
 
       {tab === 'subs' && (
         <div className="grid gap-4 lg:grid-cols-3">
@@ -109,6 +112,25 @@ export default function BlCustomer() {
             </form>
           </Card>
         </div>
+      )}
+
+      {tab === 'projects' && (
+        <Card title="הפרויקטים של הלקוח במרכז הבקרה" actions={<Link to="/projects" className="text-xs text-indigo-600">כל הפרויקטים</Link>}>
+          {d.projects.length === 0 ? <Empty>אין פרויקטים משויכים. בדף פרויקט במרכז הבקרה בחר בשדה "לקוח" את הלקוח הזה, או קשר מוצר לפרויקט בקטלוג.</Empty> : (
+            <ul className="divide-y divide-slate-100">{d.projects.map(pr => (
+              <li key={pr.id} className="flex flex-wrap items-start gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2"><Link to={`/projects/${pr.id}`} className="font-semibold text-indigo-700">{pr.name}</Link>
+                    {pr.last_scan_grade && <span className={`badge ${pr.last_scan_grade === 'A' ? 'bg-emerald-100 text-emerald-800' : pr.last_scan_grade === 'B' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>סריקה {pr.last_scan_grade}</span>}
+                    {pr.last_failure ? <span className="badge bg-rose-100 text-rose-800">כשל אחרון</span> : <span className="badge bg-emerald-100 text-emerald-800">תקין</span>}
+                    <span className="badge bg-slate-100 text-slate-600">{pr.via === 'client' ? 'משויך ללקוח' : 'דרך מוצר'}</span></div>
+                  {pr.description && <div className="text-xs text-slate-500">{pr.description}</div>}
+                  <div className="mt-1 flex flex-wrap gap-1.5">{pr.assets.map(a => <a key={a.id} href={a.url || '#'} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 rounded-lg bg-slate-50 px-2 py-1 text-xs text-slate-700 ring-1 ring-slate-100"><ProviderTile name={a.provider} size="sm" /> <bdi>{a.name}</bdi></a>)}</div>
+                </div>
+                <div className="text-left text-xs text-slate-500"><div>{pr.last_activity_at ? `פעילות ${fmtRel(pr.last_activity_at)}` : 'אין פעילות'}</div><div>עלות החודש {pr.cost_month_usd ? `$${pr.cost_month_usd}` : '—'}</div><div>{pr.assets.length} נכסים</div></div>
+              </li>))}</ul>
+          )}
+        </Card>
       )}
 
       {tab === 'tickets' && (
@@ -158,5 +180,34 @@ export default function BlCustomer() {
         </Card>
       )}
     </div>
+  )
+}
+
+
+const levelTone: Record<string, string> = { warn: 'border-amber-200 bg-amber-50 text-amber-900', info: 'border-sky-200 bg-sky-50 text-sky-900', good: 'border-emerald-200 bg-emerald-50 text-emerald-900' }
+function InsightsCard({ d, onAction }: { d: BlCustomerDetail; onAction: (a: NonNullable<BlFinding['action']>) => void }) {
+  const m = d.insights.metrics
+  const maxMin = Math.max(1, ...m.minutes_by_month.map(x => x.minutes))
+  return (
+    <Card title="תובנות והמלצות">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <ul className="space-y-2 lg:col-span-2">{d.insights.findings.map((f, i) => (
+          <li key={i} className={`rounded-xl border px-3 py-2 text-sm ${levelTone[f.level]}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{f.title}</span>{f.action && <button className="text-xs font-semibold underline" onClick={() => onAction(f.action!)}>{f.action.label}</button>}</div>
+            <div className="text-xs opacity-90">{f.detail}</div>
+          </li>))}</ul>
+        <div className="space-y-3 text-sm">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-slate-50 p-2"><div className="text-[11px] text-slate-500">שעות לא מחויבות</div><div className="font-bold">{hhmm(m.unbilled_minutes)}{m.unbilled_value != null && <span className="mr-1 text-xs font-normal text-slate-500">≈ {ils(m.unbilled_value)}</span>}</div></div>
+            <div className="rounded-xl bg-slate-50 p-2"><div className="text-[11px] text-slate-500">ממוצע שעות/חודש</div><div className="font-bold">{hhmm(m.avg_minutes_month)}</div></div>
+            <div className="rounded-xl bg-slate-50 p-2"><div className="text-[11px] text-slate-500">זמן פתרון ממוצע</div><div className="font-bold">{m.avg_resolution_days != null ? `${m.avg_resolution_days} ימים` : '—'}</div></div>
+            <div className="rounded-xl bg-slate-50 p-2"><div className="text-[11px] text-slate-500">הכנסה 6 חודשים</div><div className="font-bold">{ils(m.revenue_6m)}{m.cost_6m ? <span className="mr-1 text-xs font-normal text-slate-500">עלות {ils(m.cost_6m)}</span> : null}</div></div>
+          </div>
+          {m.minutes_by_month.length > 0 && <div><div className="mb-1 text-[11px] text-slate-500">שעות טיפול לפי חודש</div><div className="flex items-end gap-1" style={{ height: 48 }}>{m.minutes_by_month.map(x => <div key={x.month} className="flex-1 rounded-t bg-sky-300" style={{ height: Math.max(3, (x.minutes / maxMin) * 44) }} title={`${periodLabel(x.month)}: ${hhmm(x.minutes)}`} />)}</div></div>}
+          {m.topics.length > 0 && <div><div className="mb-1 text-[11px] text-slate-500">על מה הקריאות</div><div className="flex flex-wrap gap-1">{m.topics.map(t => <span key={t.name} className="badge bg-indigo-50 text-indigo-700">{t.name} · {t.tickets}</span>)}</div></div>}
+          {m.departments.length > 0 && <div><div className="mb-1 text-[11px] text-slate-500">מחלקות שפותחות הכי הרבה</div><div className="flex flex-wrap gap-1">{m.departments.slice(0, 4).map(t => <span key={t.name} className="badge bg-slate-100 text-slate-700">{t.name} · {t.tickets}</span>)}</div></div>}
+        </div>
+      </div>
+    </Card>
   )
 }

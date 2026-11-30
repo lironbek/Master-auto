@@ -279,3 +279,34 @@ def test_ticket_source_sync_from_customer_system(client, monkeypatch):
     # a failing remote is reported, not raised
     monkeypatch.setattr(sources, "fetch_remote", lambda *a: (_ for _ in ()).throw(RuntimeError("connection refused")))
     assert client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).status_code == 502
+
+
+def test_customer_projects_and_insights(client):
+    h = _login(client)
+    ws = _ws(client, h)
+    other = client.post("/cc/workspaces", json={"name": "פרטי", "kind": "personal"}, headers=h).json()["id"]
+    client.put(f"/billing/settings?workspace_id={ws}", json={"hourly_rate": 200}, headers=h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "נווה מיכאל", "bill_hours": True}, headers=h).json()
+    # a control-center project in another workspace can be filed under this customer's client
+    pr = client.post("/cc/projects", json={"workspace_id": other, "name": "nevemichael"}, headers=h).json()
+    assert client.patch(f"/cc/projects/{pr['id']}", json={"client_id": cust["client_id"]}, headers=h).status_code == 200
+    prod = client.post("/billing/products", json={"workspace_id": ws, "name": "IT", "price": 0}, headers=h).json()
+    for i, (status, opened) in enumerate([("closed", "2026-10-29"), ("closed", "2026-10-28"), ("in_progress", "2026-09-20"), ("open", "2026-10-28")]):
+        t = client.post("/billing/tickets", json={"workspace_id": ws, "customer_id": cust["id"], "product_id": prod["id"], "title": f"מדפסת לא מדפיסה {i}", "status": status,
+                                                  "opened_at": f"{opened}T09:00:00Z", "contact_person": "רותי", "group_name": "בית ספר"}, headers=h).json()
+        assert t.get("id"), t
+        if i == 0:
+            client.post(f"/billing/tickets/{t['id']}/time", json={"minutes": 90, "entry_date": "2026-10-29"}, headers=h)
+    det = client.get(f"/billing/customers/{cust['id']}/detail", headers=h).json()
+    assert [x["name"] for x in det["projects"]] == ["nevemichael"] and det["projects"][0]["via"] == "client"
+    ins = det["insights"]
+    m = ins["metrics"]
+    assert m["unbilled_minutes"] == 90 and m["unbilled_value"] == 300.0 and m["open_tickets"] == 2 and m["projects"] == 1
+    assert m["topics"][0]["name"] == "מדפסות והדפסה" and m["departments"][0] == {"name": "בית ספר", "tickets": 4}
+    titles = [f["title"] for f in ins["findings"]]
+    assert any("טרם חויבו" in t for t in titles)                      # 90 unbilled minutes
+    assert any("בלי רישום זמן" in t for t in titles)                   # one closed ticket has no time entry
+    assert any("אין מנוי קבוע" in t for t in titles)                   # hours only, suggest a retainer
+    assert any(f["level"] == "warn" for f in ins["findings"])
+    board = client.get(f"/billing/insights?workspace_id={ws}", headers=h).json()
+    assert board[0]["customer_name"] == "נווה מיכאל" and board[0]["unbilled_minutes"] == 90 and board[0]["findings"]

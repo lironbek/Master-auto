@@ -7,7 +7,7 @@ import { FirstWorkspace } from '../../components/cc'
 import { Sparkline } from '../../components/charts'
 import { fmtRel } from '../../i18n'
 import { useWorkspace } from '../../workspace'
-import { activityType, hhmm, ils, periodLabel, type BlOverview } from './types'
+import { activityType, hhmm, ils, periodLabel, type BlInsightRow, type BlOverview } from './types'
 
 function Tile({ label, value, hint, icon, tint, spark, tone, to }: { label: string; value: string; hint?: string; icon: React.ReactNode; tint: string; spark?: number[]; tone?: 'teal' | 'violet' | 'amber' | 'rose' | 'sky'; to: string }) {
   return (
@@ -22,8 +22,9 @@ function Tile({ label, value, hint, icon, tint, spark, tone, to }: { label: stri
 export default function BillingDashboard() {
   const { workspaces, qs, loading } = useWorkspace()
   const [d, setD] = useState<BlOverview | null>(null)
+  const [ins, setIns] = useState<BlInsightRow[]>([])
   const [error, setError] = useState<unknown>(null)
-  useEffect(() => { if (!loading && workspaces.length) api.get<BlOverview>(`/billing/overview${qs}`).then(setD).catch(setError) }, [qs, loading, workspaces.length])
+  useEffect(() => { if (!loading && workspaces.length) { api.get<BlOverview>(`/billing/overview${qs}`).then(setD).catch(setError); api.get<BlInsightRow[]>(`/billing/insights${qs}`).then(setIns).catch(() => setIns([])) } }, [qs, loading, workspaces.length])
   if (loading) return <Spinner />
   if (workspaces.length === 0) return <FirstWorkspace />
   if (error && !d) return <ErrorBox error={error} />
@@ -66,6 +67,16 @@ export default function BillingDashboard() {
           )}
         </Card>
       </div>
+      {ins.length > 0 && (
+        <Card title="תובנות והמלצות לפי לקוח">
+          <ul className="divide-y divide-slate-100">{ins.map(r => (
+            <li key={r.customer_id} className="py-3">
+              <div className="flex flex-wrap items-center gap-2"><Link to={`/billing/customers/${r.customer_id}`} className="font-semibold text-indigo-700">{r.customer_name}</Link>
+                <span className="text-xs text-slate-500">{hhmm(r.unbilled_minutes)} שעות לא מחויבות · {r.open_tickets} קריאות פתוחות{r.unpaid_total ? ` · ${ils(r.unpaid_total)} ממתין לתשלום` : ''}</span></div>
+              <ul className="mt-1 space-y-1">{r.findings.map((f, i) => <li key={i} className="text-sm"><span className={`badge ml-2 ${f.level === 'warn' ? 'bg-amber-100 text-amber-800' : f.level === 'good' ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800'}`}>{f.level === 'warn' ? 'לטיפול' : f.level === 'good' ? 'תקין' : 'תובנה'}</span>{f.title} <span className="text-xs text-slate-500">{f.detail}</span></li>)}</ul>
+            </li>))}</ul>
+        </Card>
+      )}
       <Card title="פעילות אחרונה" actions={<Link to="/billing/activities" className="text-xs font-semibold text-indigo-600">הכול</Link>}>
         {d.recent.length === 0 ? <Empty>אין פעילות עדיין. פתח קריאת שירות ראשונה.</Empty> : (
           <ul className="divide-y divide-slate-100 text-sm">{d.recent.map(a => (

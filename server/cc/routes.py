@@ -320,10 +320,12 @@ class ProjectPatch(BaseModel):
 
 
 def _check_client(p: Principal, client_id: Optional[str], workspace_id: str) -> None:
+    """A project may belong to a client from any workspace the caller can see:
+    the client is a business entity, the workspace is only where it was filed."""
     if client_id:
         c = _store().get("clients", client_id, organization_id=p.organization_id)
-        if not c or c["workspace_id"] != workspace_id:
-            raise HTTPException(status_code=422, detail="client must belong to the project's workspace")
+        if not c or c["workspace_id"] not in visible_workspace_ids(p):
+            raise HTTPException(status_code=422, detail="client not found")
 
 
 @router.get("/projects")
