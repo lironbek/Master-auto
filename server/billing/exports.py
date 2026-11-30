@@ -56,7 +56,7 @@ td{padding:8px;border-bottom:1px solid #e2e8f0;vertical-align:top}.num{direction
 .totals{margin-top:16px;margin-inline-start:auto;width:320px}.totals td{border:0;padding:4px 8px}.totals .grand{font-weight:700;font-size:15px;border-top:2px solid #0f172a}
 .badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;background:#f1f5f9}
 @media print{body{padding:12mm}.noprint{display:none}}
-.noprint{position:fixed;top:12px;left:12px}.noprint button{padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;cursor:pointer}
+.noprint{position:fixed;bottom:16px;left:16px}.noprint button{padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;cursor:pointer}
 """
 
 
