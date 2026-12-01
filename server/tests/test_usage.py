@@ -39,7 +39,7 @@ def test_usage_report_by_client_provider_and_interface(client):
     ws, th = _setup(client, h)
     body = {"workspace_id": ws["id"], "entries": [
         {"provider": "whatsapp", "metric": "messages", "quantity": 12, "recipients": 5, "interface": "n8n/orders-bot", "client": "לקוח א", "external_id": "wa-1",
-         "occurred_at": "2026-11-07T10:00:00+00:00"},
+         "occurred_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).replace(day=1, hour=10).isoformat()},
         {"provider": "gemini", "metric": "requests", "quantity": 30, "interface": "n8n/orders-bot", "client": "לקוח א", "external_id": "gm-1", "model": "gemini-2.5-pro"},
         {"provider": "claude", "metric": "tokens_in", "quantity": 1200, "interface": "app/crm", "client": "לקוח ב", "external_id": "cl-1"},
         {"provider": "ocr", "metric": "pages", "quantity": 40, "interface": "app/crm", "client": "לקוח ב", "external_id": "ocr-1"},

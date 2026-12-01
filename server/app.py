@@ -19,6 +19,7 @@ from pt_agent.api.app import _auto_migrate, _migration_state
 from pt_agent.api.app import app as pt_app
 from pt_agent.api.auth import router as auth_router
 from pt_agent.storage import backend_name
+from pt_agent.storage.reqcache import request_cache
 
 
 @asynccontextmanager
@@ -33,6 +34,16 @@ app.add_middleware(
     allow_origins=[o for o in os.environ.get("PT_CORS_ORIGINS", "http://localhost:5173").split(",") if o],
     allow_methods=["*"], allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _per_request_read_cache(request, call_next):
+    """One read cache per request: repeated lookups (principal, workspaces,
+    settings, name maps) hit the database once instead of once per use."""
+    with request_cache():
+        return await call_next(request)
+
+
 app.include_router(auth_router)
 app.include_router(cc_router)
 app.include_router(billing_router)

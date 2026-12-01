@@ -17,6 +17,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from . import reqcache
 from .columns import ALLOWED_TABLES, GLOBAL_LOOKUP_TABLES, NO_DATA_COLUMN, ORDER_COLUMN, Row, merge, split
 
 
@@ -85,14 +86,21 @@ class PostgresStore:
             vals=sql.SQL(", ").join(sql.Placeholder() * len(names)),
         )
         got = self._run(q, [cols[n] for n in names], fetch="one")
+        reqcache.invalidate()
         return merge(_normalize(dict(got))) if got else dict(row)
 
     def get(self, table: str, row_id: str, *, organization_id: str) -> Optional[Row]:
+        key = ("get", table, row_id, organization_id)
+        hit, cached = reqcache.get(key)
+        if hit:
+            return cached
         q = sql.SQL("select * from {t} where id = %s and organization_id = %s limit 1").format(
             t=self._table(table)
         )
         got = self._run(q, [row_id, organization_id], fetch="one")
-        return merge(_normalize(dict(got))) if got else None
+        out = merge(_normalize(dict(got))) if got else None
+        reqcache.put(key, out)
+        return out
 
     def update(self, table: str, row_id: str, *, organization_id: str, patch: Row) -> Optional[Row]:
         current = self.get(table, row_id, organization_id=organization_id)
@@ -111,11 +119,13 @@ class PostgresStore:
             ),
         )
         got = self._run(q, [cols[n] for n in names] + [row_id, organization_id], fetch="one")
+        reqcache.invalidate()
         return merge(_normalize(dict(got))) if got else current
 
     def delete(self, table: str, row_id: str, *, organization_id: str) -> bool:
         q = sql.SQL("delete from {t} where id = %s and organization_id = %s returning id").format(t=self._table(table))
         got = self._run(q, [row_id, organization_id], fetch="one")
+        reqcache.invalidate()
         return bool(got)
 
     def _where(self, table: str, filters: dict[str, Any], conds: list, params: list) -> None:
@@ -129,6 +139,10 @@ class PostgresStore:
                 params.extend([k, str(v)])
 
     def list(self, table: str, *, organization_id: str, **filters: Any) -> list[Row]:
+        key = ("list", table, organization_id, tuple(sorted((k, str(v)) for k, v in filters.items())))
+        hit, cached = reqcache.get(key)
+        if hit:
+            return cached
         t = self._table(table)
         conds = [sql.SQL("organization_id = %s")]
         params: list[Any] = [organization_id]
@@ -138,11 +152,17 @@ class PostgresStore:
             o=sql.Identifier(ORDER_COLUMN.get(table, "created_at")),
         )
         rows = self._run(q, params, fetch="all")
-        return [merge(_normalize(dict(r))) for r in rows]
+        out = [merge(_normalize(dict(r))) for r in rows]
+        reqcache.put(key, out)
+        return out
 
     def find_one(self, table: str, **filters: Any) -> Optional[Row]:
         if table not in GLOBAL_LOOKUP_TABLES:
             raise ValueError(f"find_one not permitted on {table}")
+        key = ("find_one", table, tuple(sorted((k, str(v)) for k, v in filters.items())))
+        hit, cached = reqcache.get(key)
+        if hit:
+            return cached
         t = self._table(table)
         conds: list = []
         params: list[Any] = []
@@ -151,7 +171,9 @@ class PostgresStore:
             t=t, w=sql.SQL(" and ").join(conds) if conds else sql.SQL("true")
         )
         got = self._run(q, params, fetch="one")
-        return merge(_normalize(dict(got))) if got else None
+        out = merge(_normalize(dict(got))) if got else None
+        reqcache.put(key, out)
+        return out
 
     def list_organization_ids(self) -> list[str]:
         rows = self._run(sql.SQL("select id from organizations order by created_at"), [], fetch="all")
