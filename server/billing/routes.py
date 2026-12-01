@@ -1167,9 +1167,11 @@ def billing_insights(workspace_id: Optional[str] = None, p: Principal = Depends(
 
 
 VENDOR_CATEGORY = {"supabase": "database", "vercel": "infra", "anthropic": "software", "openai": "software", "github": "software", "google": "software",
-                   "lovable": "software", "cloudflare": "infra", "aws": "infra", "render": "infra", "twilio": "software", "green-api": "software"}
+                   "lovable": "software", "cloudflare": "infra", "aws": "infra", "render": "infra", "twilio": "software", "green-api": "software",
+                   "railway": "infra", "xai": "software", "hedra": "software", "elevenlabs": "software", "cursor": "software", "figma": "software"}
 VENDOR_NAMES = {"supabase": "Supabase", "vercel": "Vercel", "anthropic": "Anthropic (Claude)", "openai": "OpenAI", "github": "GitHub", "google": "Google",
-                "lovable": "Lovable", "cloudflare": "Cloudflare", "aws": "AWS", "green-api": "Green API"}
+                "lovable": "Lovable", "cloudflare": "Cloudflare", "aws": "AWS", "green-api": "Green API", "railway": "Railway", "xai": "xAI (Grok)",
+                "hedra": "Hedra", "elevenlabs": "ElevenLabs", "cursor": "Cursor", "figma": "Figma"}
 
 
 def _import_items(store, org: str, ws: str, items, actor_detail) -> Row:
