@@ -210,7 +210,7 @@ def recompute(store, org: str, charge: Row) -> Row:
 
 # --- hours report -------------------------------------------------------------
 
-SOURCES = ("customer_system", "legacy", "manual")
+SOURCES = ("customer_system", "siksak", "legacy", "manual")
 
 
 def ticket_source(t: Row) -> str:
@@ -218,7 +218,7 @@ def ticket_source(t: Row) -> str:
     never printed on the customer's report."""
     src = t.get("source") or {}
     if isinstance(src, dict) and src.get("kind"):
-        return "customer_system"
+        return "siksak" if src.get("kind") == "siksak" else "customer_system"
     if t.get("legacy_id"):
         return "legacy"
     return "manual"
@@ -245,7 +245,7 @@ def hours_report(store, org: str, ws: str, *, customer_id: Optional[str], start:
             continue
         if category == "" and group:          # explicit "" = entries without a category
             pass
-        kind = ticket_source(t)
+        kind = te.get("source") if te.get("source") in SOURCES else ticket_source(t)
         if source and kind != source:
             continue
         src = t.get("source") or {}

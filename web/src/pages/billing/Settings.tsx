@@ -15,7 +15,9 @@ export default function BlSettingsPage() {
   const [note, setNote] = useState('')
   const [imp, setImp] = useState<{ fetched: Record<string, number>; report: Record<string, { inserted: number; skipped: number; errors: number }> | null } | null>(null)
   const [impBusy, setImpBusy] = useState(false)
-  const [src, setSrc] = useState<BlTicketSource | null>(null)
+  const [srcs, setSrcs] = useState<BlTicketSource[]>([])
+  const [editSrc, setEditSrc] = useState<BlTicketSource | null>(null)
+  const [newKind, setNewKind] = useState('supabase_pg')
   const [customers, setCustomers] = useState<BlCustomer[]>([])
   const [employees, setEmployees] = useState<BlEmployee[]>([])
   const [products, setProducts] = useState<BlProduct[]>([])
@@ -23,9 +25,9 @@ export default function BlSettingsPage() {
   const [vend, setVend] = useState<BlVendorPull | null>(null)
   const [vendBusy, setVendBusy] = useState(false)
   const ws = current?.id || workspaces[0]?.id
-  const load = () => Promise.all([api.get<BlSettings>(`/billing/settings?workspace_id=${ws}`), api.get<Fx[]>('/billing/fx'), api.get<BlTicketSource | null>(`/billing/sources?workspace_id=${ws}`),
+  const load = () => Promise.all([api.get<BlSettings>(`/billing/settings?workspace_id=${ws}`), api.get<Fx[]>('/billing/fx'), api.get<BlTicketSource[]>(`/billing/sources?workspace_id=${ws}`),
     api.get<BlCustomer[]>(`/billing/customers?workspace_id=${ws}`), api.get<BlEmployee[]>(`/billing/employees?workspace_id=${ws}`), api.get<BlProduct[]>(`/billing/products?workspace_id=${ws}`), api.get<BlVendorPull>(`/billing/vendors?workspace_id=${ws}`)])
-    .then(([a, b, c, d, e, f, g]) => { setS(a); setFx(b); setSrc(c); setCustomers(d); setEmployees(e); setProducts(f); setVend(g) }).catch(setError)
+    .then(([a, b, c, d, e, f, g]) => { setS(a); setFx(b); setSrcs(Array.isArray(c) ? c : []); setCustomers(d); setEmployees(e); setProducts(f); setVend(g) }).catch(setError)
   useEffect(() => { if (ws) load() }, [ws])
   if (loading) return <Spinner />
   if (workspaces.length === 0) return <FirstWorkspace />
@@ -48,13 +50,20 @@ export default function BlSettingsPage() {
   async function saveSource(e: FormEvent) {
     e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement); setSrcBusy(true)
     try {
-      const r = await api.put<BlTicketSource>(`/billing/sources?workspace_id=${ws}`, { kind: 'supabase_pg', dsn: fd.get('dsn') || undefined, supplier_name: fd.get('supplier_name'), customer_id: fd.get('customer_id'), employee_id: fd.get('employee_id') || null, product_id: fd.get('product_id') || null, enabled: fd.get('enabled') === 'on' })
-      setSrc(r); setNote('מקור הקריאות נשמר.'); setError(null)
+      await api.put<BlTicketSource>(`/billing/sources?workspace_id=${ws}${editSrc ? `&source_id=${editSrc.id}` : ''}`, { kind: fd.get('kind'), name: fd.get('name'), dsn: fd.get('dsn') || undefined, supplier_name: fd.get('supplier_name'), customer_id: fd.get('customer_id'), employee_id: fd.get('employee_id') || null, product_id: fd.get('product_id') || null, group_name: fd.get('group_name') || '', enabled: fd.get('enabled') === 'on' })
+      setEditSrc(null); (e.target as HTMLFormElement).reset(); setNote('מקור הקריאות נשמר.'); setError(null); load()
     } catch (err) { setError(err) } finally { setSrcBusy(false) }
   }
-  async function syncSource() {
+  async function syncSource(id?: string) {
     setSrcBusy(true)
-    try { const r = await api.post<BlTicketSource['last_sync']>(`/billing/sources/sync?workspace_id=${ws}`); setNote(`סונכרן: ${r?.tickets_created ?? 0} קריאות חדשות, ${r?.tickets_updated ?? 0} עודכנו, ${r?.comments_created ?? 0} עדכונים מהלקוח.`); setError(null); load() } catch (err) { setError(err) } finally { setSrcBusy(false) }
+    try {
+      const r = await api.post<NonNullable<BlTicketSource['last_sync']> & { sources?: { name: string; ok: boolean; error?: string }[] }>(`/billing/sources/sync?workspace_id=${ws}${id ? `&source_id=${id}` : ''}`)
+      setNote(`סונכרן: ${r?.tickets_created ?? 0} קריאות חדשות, ${r?.tickets_updated ?? 0} עודכנו${r?.linked ? `, ${r.linked} שויכו לקריאות של הלקוח` : ''}${r?.entries_created ? `, ${r.entries_created} רישומי זמן` : ''}${r?.comments_created ? `, ${r.comments_created} עדכונים מהלקוח` : ''}.`); setError(null); load()
+    } catch (err) { setError(err) } finally { setSrcBusy(false) }
+  }
+  async function removeSource(x: BlTicketSource) {
+    if (!confirm(`להסיר את המקור "${x.name || x.kind_label}"? הקריאות שכבר נמשכו נשארות.`)) return
+    try { await api.del(`/billing/sources/${x.id}?workspace_id=${ws}`); load() } catch (err) { setError(err) }
   }
   async function saveVendors(e: FormEvent) {
     e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement); setVendBusy(true)
@@ -112,18 +121,34 @@ export default function BlSettingsPage() {
           {vend?.vercel_last_pull && <div className={`flex items-end pb-2 text-xs ${vend.vercel_last_pull.ok ? 'text-emerald-700' : 'text-rose-700'}`}>משיכה אחרונה {new Date(vend.vercel_last_pull.at).toLocaleString('he-IL')}: {vend.vercel_last_pull.fetched_days} ימים, {vend.vercel_last_pull.pending_days} ממתינים, חודשים {vend.vercel_last_pull.months.join(', ')}{vend.vercel_last_pull.errors.length ? ` · ${vend.vercel_last_pull.errors[0]}` : ''}</div>}
         </form>
       </Card>
-      <Card title="מקור קריאות חיצוני: מערכת השירות של הלקוח" actions={src?.dsn_masked && <button className="btn-secondary" disabled={srcBusy} onClick={syncSource}>{srcBusy ? 'מסנכרן…' : 'סנכרן עכשיו'}</button>}>
-        <p className="mb-3 text-sm text-slate-500">כשללקוח יש מערכת קריאות משלו (למשל נווה מיכאל) והוא פותח בה קריאות שמשויכות אליך כספק, המערכת מושכת אותן לכאן אוטומטית כל 15 דקות: כותרת, מבקש, מחלקה, סטטוס וסיכום הטיפול, וגם תגובות מהלקוח. את הדקות אתה רושם כאן, והן נכנסות לדוח השעות ולחיוב. החיבור הוא בקריאה בלבד, עם משתמש ייעודי.</p>
-        <form onSubmit={saveSource} className="grid gap-3 md:grid-cols-3">
-          <Field label="מחרוזת חיבור (postgres://…)" hint={src?.dsn_masked ? `שמור: ${src.dsn_masked}. השאר ריק כדי לא לשנות.` : 'משתמש לקריאה בלבד'}><input className="input ltr" name="dsn" type="password" autoComplete="off" /></Field>
-          <Field label="השם שלנו במערכת הלקוח" hint="בדיוק כמו שמופיע שם כספק"><input className="input" name="supplier_name" defaultValue={src?.supplier_name ?? ''} required /></Field>
-          <Field label="לקוח כאן"><select className="input" name="customer_id" defaultValue={src?.customer_id ?? ''} required><option value="">בחר</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-          <Field label="מטפל ברירת מחדל"><select className="input" name="employee_id" defaultValue={src?.employee_id ?? ''}><option value="">ללא</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
-          <Field label="מוצר"><select className="input" name="product_id" defaultValue={src?.product_id ?? ''}><option value="">ללא</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-          <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={src?.enabled ?? true} /> סנכרון אוטומטי פעיל</label>
-          <div className="md:col-span-3 flex items-center gap-3"><button className="btn-primary" disabled={srcBusy}>שמירה</button>
-            {src?.last_sync && <span className={`text-xs ${src.last_sync.ok ? 'text-emerald-700' : 'text-rose-700'}`}>סנכרון אחרון {new Date(src.last_sync.at).toLocaleString('he-IL')}: {src.last_sync.ok ? `${src.last_sync.fetched_tickets} קריאות במקור, ${src.last_sync.tickets_created} חדשות, ${src.last_sync.tickets_updated} עודכנו` : src.last_sync.error}</span>}
-          </div>
+      <Card title="מקורות קריאות חיצוניים" actions={srcs.length > 0 && <button className="btn-secondary" disabled={srcBusy} onClick={() => syncSource()}>{srcBusy ? 'מסנכרן…' : 'סנכרן את כולם'}</button>}>
+        <p className="mb-3 text-sm text-slate-500">שני סוגי מקורות: <b>מערכת השירות של הלקוח</b> (למשל נווה מיכאל): קריאות שהלקוח פתח ושויכו אליך כספק נמשכות לכאן, ואת הדקות אתה רושם. <b>מערכת סיקסק (קבלן משנה)</b>: קריאות השירות שסיקסק רשמו עבורך (הלקוח "בקמן ניהול פרויקטים" אצלם) נכנסות כזמן טיפול אצל הלקוח שלך: קריאה שמזכירה "קריאה #N מנווה מיכאל" מתחברת לאותה קריאה, והשאר נפתחות כקריאות משלהן, עם דקות הטכנאי. הכל מתעדכן אוטומטית כל 15 דקות, בקריאה בלבד.</p>
+        {srcs.length > 0 && (
+          <Table head={['מקור', 'סוג', 'שם במערכת המרוחקת', 'לקוח כאן', 'סנכרון אחרון', '']}>
+            {srcs.map(x => (
+              <tr key={x.id}>
+                <td className="px-3 py-2 font-medium">{x.name || x.kind_label}{!x.enabled && <span className="badge mr-2 bg-slate-100 text-slate-500">כבוי</span>}</td>
+                <td className="px-3 py-2 text-xs">{x.kind_label ?? x.kind}</td>
+                <td className="px-3 py-2 text-xs">{x.supplier_name}</td>
+                <td className="px-3 py-2 text-xs">{customers.find(c => c.id === x.customer_id)?.name ?? '—'}</td>
+                <td className="px-3 py-2 text-xs">{x.last_sync ? <span className={x.last_sync.ok ? 'text-emerald-700' : 'text-rose-700'}>{new Date(x.last_sync.at).toLocaleString('he-IL')}: {x.last_sync.ok ? `${x.last_sync.fetched_tickets ?? 0} במקור, ${x.last_sync.tickets_created ?? 0} חדשות, ${x.last_sync.tickets_updated ?? 0} עודכנו${x.last_sync.linked ? `, ${x.last_sync.linked} שויכו` : ''}${x.last_sync.entries_created ? `, ${x.last_sync.entries_created} רישומי זמן` : ''}` : x.last_sync.error}</span> : 'טרם סונכרן'}</td>
+                <td className="px-3 py-2 text-xs"><div className="flex gap-2"><button className="text-indigo-700" disabled={srcBusy} onClick={() => syncSource(x.id)}>סנכרן</button><button className="text-indigo-700" onClick={() => setEditSrc(x)}>עריכה</button><button className="text-rose-700" onClick={() => removeSource(x)}>הסר</button></div></td>
+              </tr>
+            ))}
+          </Table>
+        )}
+        <form key={editSrc?.id ?? 'new'} onSubmit={saveSource} className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="md:col-span-3 flex items-center justify-between"><h3 className="text-sm font-semibold">{editSrc ? `עריכת מקור: ${editSrc.name || editSrc.kind_label}` : 'מקור חדש'}</h3>{editSrc && <button type="button" className="text-xs text-slate-500" onClick={() => setEditSrc(null)}>ביטול</button>}</div>
+          <Field label="סוג"><select className="input" name="kind" value={editSrc?.kind ?? newKind} onChange={e => { if (!editSrc) setNewKind(e.target.value) }} disabled={!!editSrc}><option value="supabase_pg">מערכת השירות של הלקוח</option><option value="siksak">מערכת סיקסק (קבלן משנה)</option></select></Field>
+          <Field label="שם המקור" hint="לתצוגה בלבד"><input className="input" name="name" defaultValue={editSrc?.name ?? ''} placeholder={(editSrc?.kind ?? newKind) === 'siksak' ? 'סיקסק' : 'מערכת השירות של נווה מיכאל'} /></Field>
+          <Field label="מחרוזת חיבור (postgres://…)" hint={editSrc?.dsn_masked ? `שמור: ${editSrc.dsn_masked}. השאר ריק כדי לא לשנות.` : 'משתמש לקריאה בלבד'}><input className="input ltr" name="dsn" type="password" autoComplete="off" /></Field>
+          <Field label={(editSrc?.kind ?? newKind) === 'siksak' ? 'שם הלקוח שלנו במערכת סיקסק' : 'השם שלנו במערכת הלקוח'} hint={(editSrc?.kind ?? newKind) === 'siksak' ? 'למשל: בקמן ניהול פרויקטים' : 'בדיוק כמו שמופיע שם כספק'}><input className="input" name="supplier_name" defaultValue={editSrc?.supplier_name ?? ((editSrc?.kind ?? newKind) === 'siksak' ? 'בקמן ניהול פרויקטים' : '')} required /></Field>
+          <Field label="לקוח כאן" hint={(editSrc?.kind ?? newKind) === 'siksak' ? 'הלקוח שהעבודה נעשתה אצלו (נווה מיכאל)' : undefined}><select className="input" name="customer_id" defaultValue={editSrc?.customer_id ?? ''} required><option value="">בחר</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+          <Field label="מטפל ברירת מחדל" hint={(editSrc?.kind ?? newKind) === 'siksak' ? 'לקריאות בלי טכנאי; לטכנאים נפתחים עובדים אוטומטית' : undefined}><select className="input" name="employee_id" defaultValue={editSrc?.employee_id ?? ''}><option value="">ללא</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
+          <Field label="מוצר"><select className="input" name="product_id" defaultValue={editSrc?.product_id ?? ''}><option value="">ללא</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+          {(editSrc?.kind ?? newKind) === 'siksak' && <Field label="קטגוריה לקריאות שנפתחות מהמקור"><input className="input" name="group_name" defaultValue={editSrc?.group_name ?? 'סיקסק (קבלן משנה)'} /></Field>}
+          <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={editSrc?.enabled ?? true} /> סנכרון אוטומטי פעיל</label>
+          <div className="md:col-span-3"><button className="btn-primary" disabled={srcBusy}>{editSrc ? 'שמירה' : 'הוספת מקור'}</button></div>
         </form>
       </Card>
       <Card title="ייבוא מהמערכת הישנה (Lovable + Supabase)">

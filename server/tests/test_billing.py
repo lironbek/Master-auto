@@ -244,7 +244,8 @@ def test_ticket_source_sync_from_customer_system(client, monkeypatch):
     src = client.put(f"/billing/sources?workspace_id={ws}", json={"dsn": "postgresql://cc_reader:pw@db.example.supabase.co:5432/postgres", "supplier_name": "לירון בקמן  מחשוב",
                                                                  "customer_id": cust["id"], "employee_id": emp["id"]}, headers=h).json()
     assert "dsn_enc" not in src and src["dsn_masked"] and src["enabled"]
-    assert "dsn_enc" not in client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()
+    listed = client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()
+    assert len(listed) == 1 and "dsn_enc" not in listed[0] and listed[0]["prefix"] == "nm" and listed[0]["id"]
 
     t0 = datetime(2026, 10, 7, 7, 3, tzinfo=timezone.utc)
     remote_tickets = [
@@ -280,7 +281,7 @@ def test_ticket_source_sync_from_customer_system(client, monkeypatch):
     assert r2["tickets_created"] == 0 and r2["tickets_updated"] == 1 and r2["comments_created"] == 0
     assert len(client.get(f"/billing/tickets?workspace_id={ws}", headers=h).json()) == 2
     assert client.get(f"/billing/tickets/{closed['id']}", headers=h).json()["ticket"]["minutes"] == 45
-    assert client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()["last_sync"]["ok"] is True
+    assert client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()[0]["last_sync"]["ok"] is True
     # the cron pulls every enabled source
     assert sources.sync_all(__import__("pt_agent.storage", fromlist=["get_store"]).get_store())[0]["ok"] is True
     # a failing remote is reported, not raised
@@ -418,3 +419,65 @@ def test_hours_report_filters_and_source_hidden_from_customer(client):
     assert client.get(f"/billing/reports/hours?workspace_id={ws}&month=2026-13", headers=h).status_code == 422
     html = client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&format=html", headers=h).text
     assert "רשת" in html and "#7" not in html and "nm:7" not in html
+
+
+
+def test_siksak_subcontractor_calls_land_on_the_customer(client, monkeypatch):
+    """Calls the subcontractor logged for us: one that cites a Neve Michael ticket becomes
+    time on that ticket; the others become tickets of their own with the technician's minutes."""
+    from datetime import datetime, timezone
+    from billing import sources
+    h = _login(client)
+    ws = _ws(client, h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "נווה מיכאל"}, headers=h).json()
+    # a Neve Michael ticket that the subcontractor's call will reference
+    nm_src = client.put(f"/billing/sources?workspace_id={ws}", json={"dsn": "postgresql://r:pw@nm/postgres", "supplier_name": "לירון בקמן  מחשוב", "customer_id": cust["id"]}, headers=h).json()
+    monkeypatch.setattr(sources, "fetch_remote", lambda *a: ([{"id": "394", "title": "כונן רשת", "description": "", "status": "בטיפול", "priority": "בינוני", "requester": "ריקי", "department": "חירום נערות",
+                                                                 "group_name": "חירום נערות", "assignment": "לירון בקמן  מחשוב", "resolution": "", "created_at": datetime(2026, 11, 2, tzinfo=timezone.utc), "attachment_url": None, "closed_at": None}], []))
+    assert client.post(f"/billing/sources/sync?workspace_id={ws}&source_id={nm_src['id']}", headers=h).json()["ok"]
+
+    sk = client.put(f"/billing/sources?workspace_id={ws}", json={"kind": "siksak", "name": "סיקסק", "dsn": "postgresql://cc_reader:pw@aws-0-eu-north-1.pooler.supabase.com/postgres",
+                                                                "supplier_name": "בקמן ניהול פרויקטים", "customer_id": cust["id"], "group_name": "סיקסק (קבלן משנה)"}, headers=h).json()
+    assert sk["kind"] == "siksak" and sk["prefix"] == "sk" and sk["id"] != nm_src["id"]
+    assert [x["id"] for x in client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()] == [nm_src["id"], sk["id"]]
+    calls = [
+        {"id": "c-1", "call_number": "SC-003104", "date": datetime(2026, 11, 24).date(), "description": "קריאה #394 מנווה מיכאל (TASK-000070)\nנושא: התקנת כונן רשת", "duration": 60, "status": "closed",
+         "billing_type": "hour_bank", "performed_at": "onsite", "no_charge": False, "notes": "", "created_at": datetime(2026, 11, 24, 9, tzinfo=timezone.utc), "updated_at": datetime(2026, 11, 24, 12, tzinfo=timezone.utc), "technician_name": "עומרי שטרן"},
+        {"id": "c-2", "call_number": "SC-003054", "date": datetime(2026, 11, 18).date(), "description": "סיני - התקנת מסך\nגירפות - בדיקת מחשב", "duration": 90, "status": "closed",
+         "billing_type": "hour_bank", "performed_at": "remote", "no_charge": False, "notes": "", "created_at": datetime(2026, 11, 18, tzinfo=timezone.utc), "updated_at": datetime(2026, 11, 18, tzinfo=timezone.utc), "technician_name": "עומרי שטרן"},
+        {"id": "c-3", "call_number": "SC-002836", "date": datetime(2026, 10, 28).date(), "description": "כבל מחשב", "duration": 0, "status": "in-progress",
+         "billing_type": "hour_bank", "performed_at": "", "no_charge": True, "notes": "", "created_at": datetime(2026, 10, 28, tzinfo=timezone.utc), "updated_at": datetime(2026, 10, 28, tzinfo=timezone.utc), "technician_name": "צחי סגל"},
+    ]
+    captured = {}
+    monkeypatch.setattr(sources, "fetch_siksak", lambda dsn, client_name: (captured.update(dsn=dsn, client=client_name), calls)[1])
+    r = client.post(f"/billing/sources/sync?workspace_id={ws}&source_id={sk['id']}", headers=h).json()
+    assert captured["client"] == "בקמן ניהול פרויקטים" and captured["dsn"].startswith("postgresql://cc_reader:pw@")
+    assert r["ok"] and r["linked"] == 1 and r["tickets_created"] == 2 and r["entries_created"] == 2 and r["employees_created"] == 2
+    tickets = {t.get("legacy_id"): t for t in client.get(f"/billing/tickets?workspace_id={ws}&status=all", headers=h).json()}
+    nm = tickets["nm:394"]
+    assert nm["minutes"] == 60                                        # the subcontractor's hour landed on the customer's ticket
+    standalone = tickets["sk:c-2"]
+    assert standalone["title"] == "סיני - התקנת מסך" and standalone["minutes"] == 90 and standalone["status"] == "closed" and standalone["group_name"] == "סיקסק (קבלן משנה)"
+    assert standalone["source"]["kind"] == "siksak" and standalone["source"]["id"] == "SC-003054" and standalone["employee_name"] == "עומרי שטרן (סיקסק)"
+    assert tickets["sk:c-3"]["status"] == "in_progress" and tickets["sk:c-3"]["minutes"] == 0 and "ללא חיוב" in tickets["sk:c-3"]["description"]
+    # the hours report can isolate the subcontractor's time; the customer's printout shows no source markers
+    rep = client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&source=siksak", headers=h).json()
+    assert rep["total_minutes"] == 150 and {e["employee_name"] for e in rep["entries"]} == {"עומרי שטרן (סיקסק)"}
+    html = client.get(f"/billing/reports/hours?workspace_id={ws}&from=2026-10-01&to=2026-11-30&format=html", headers=h).text
+    assert "SC-003054" in html and "sk:c-2" not in html
+    # second sync: idempotent; a longer call updates its entry; a billed entry is left alone
+    calls[1]["duration"] = 120
+    r2 = client.post(f"/billing/sources/sync?workspace_id={ws}&source_id={sk['id']}", headers=h).json()
+    assert r2["tickets_created"] == 0 and r2["entries_created"] == 0 and r2["entries_updated"] == 1 and r2["employees_created"] == 0
+    assert client.get(f"/billing/tickets?workspace_id={ws}&status=all", headers=h).json() and tickets_count(client, h, ws) == 3
+    # sync without source_id runs both sources
+    both = client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()
+    assert len(both["sources"]) == 2 and both["ok"]
+    # delete the subcontractor source; tickets stay
+    assert client.delete(f"/billing/sources/{sk['id']}?workspace_id={ws}", headers=h).json()["ok"]
+    assert len(client.get(f"/billing/sources?workspace_id={ws}", headers=h).json()) == 1
+    assert tickets_count(client, h, ws) == 3
+
+
+def tickets_count(client, h, ws):
+    return len(client.get(f"/billing/tickets?workspace_id={ws}&status=all", headers=h).json())

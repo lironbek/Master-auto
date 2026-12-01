@@ -1112,39 +1112,51 @@ def import_from_supabase(body: LegacySupabaseIn, p: Principal = Depends(current_
 # --- external ticket sources (the customer's own service desk) ---------------
 
 @router.get("/sources")
-def get_ticket_source(workspace_id: str, p: Principal = Depends(current_principal)):
+def get_ticket_sources(workspace_id: str, p: Principal = Depends(current_principal)):
     require_workspace(p, workspace_id)
-    return sources.public_source(sources.get_source(_store(), p.organization_id, workspace_id))
+    return [sources.public_source(x) for x in sources.get_sources(_store(), p.organization_id, workspace_id)]
 
 
 @router.put("/sources")
-def put_ticket_source(workspace_id: str, body: TicketSourceIn, p: Principal = Depends(current_principal)):
+def put_ticket_source(workspace_id: str, body: TicketSourceIn, source_id: Optional[str] = None, p: Principal = Depends(current_principal)):
     require_workspace(p, workspace_id, WS_ADMIN)
-    if body.kind != "supabase_pg":
-        raise HTTPException(status_code=422, detail="kind must be supabase_pg")
+    if body.kind not in sources.KINDS:
+        raise HTTPException(status_code=422, detail=f"kind must be one of {', '.join(sources.KINDS)}")
     _ref(p, "bl_customers", body.customer_id, workspace_id, "customer")
     _ref(p, "bl_employees", body.employee_id, workspace_id, "employee")
     _ref(p, "bl_products", body.product_id, workspace_id, "product")
     if body.dsn and not body.dsn.strip().startswith(("postgres://", "postgresql://")):
         raise HTTPException(status_code=422, detail="dsn must be a postgres:// connection string")
-    current = sources.get_source(_store(), p.organization_id, workspace_id)
+    current = sources.get_source(_store(), p.organization_id, workspace_id, source_id) if source_id else None
+    if source_id and current is None:
+        raise HTTPException(status_code=404, detail="source not found")
     if not body.dsn and not (current or {}).get("dsn_enc"):
         raise HTTPException(status_code=422, detail="dsn required")
     try:
         out = sources.save_source(_store(), p.organization_id, workspace_id, kind=body.kind, dsn=body.dsn, supplier_name=body.supplier_name,
-                                  customer_id=body.customer_id, employee_id=body.employee_id, product_id=body.product_id, enabled=body.enabled)
+                                  customer_id=body.customer_id, employee_id=body.employee_id, product_id=body.product_id, enabled=body.enabled,
+                                  source_id=source_id, name=body.name, group_name=body.group_name)
     except SecretsUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    audit(p, "billing.source.update", detail=f"{workspace_id} {body.supplier_name}")
+    audit(p, "billing.source.update", detail=f"{workspace_id} {body.kind} {body.supplier_name}")
     return out
 
 
+@router.delete("/sources/{source_id}")
+def delete_ticket_source(source_id: str, workspace_id: str, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id, WS_ADMIN)
+    if not sources.delete_source(_store(), p.organization_id, workspace_id, source_id):
+        raise HTTPException(status_code=404, detail="source not found")
+    audit(p, "billing.source.delete", detail=f"{workspace_id} {source_id}")
+    return {"ok": True}
+
+
 @router.post("/sources/sync")
-def sync_ticket_source(workspace_id: str, p: Principal = Depends(current_principal)):
+def sync_ticket_source(workspace_id: str, source_id: Optional[str] = None, p: Principal = Depends(current_principal)):
     require_workspace(p, workspace_id, WS_EDITOR)
-    out = sources.sync(_store(), p.organization_id, workspace_id, actor=p.actor)
+    out = sources.sync(_store(), p.organization_id, workspace_id, actor=p.actor, source_id=source_id)
     audit(p, "billing.source.sync", detail=f"{workspace_id} ok={out.get('ok')} " + " ".join(f"{k}={v}" for k, v in out.items() if isinstance(v, int)))
-    if not out.get("ok"):
+    if not out.get("ok") and not any(r.get("ok") for r in out.get("sources") or []):
         raise HTTPException(status_code=502, detail=out.get("error", "sync failed"))
     return out
 

@@ -25,10 +25,10 @@ export interface BlCustomerDetail { customer: BlCustomer; subscriptions: BlSubsc
 export interface BlInsightRow { customer_id: string; customer_name: string; findings: BlFinding[]; unbilled_minutes: number; open_tickets: number; unpaid_total: number }
 
 /** Where a ticket came from. Internal: shown to the operator, never on the customer's report. */
-export const ticketSource: Record<string, string> = { customer_system: 'מערכת השירות של הלקוח', legacy: 'ייבוא מהמערכת הישנה', manual: 'נפתחה כאן' }
-export const ticketSourceTone: Record<string, string> = { customer_system: 'bg-violet-100 text-violet-800', legacy: 'bg-amber-50 text-amber-800', manual: 'bg-slate-100 text-slate-600' }
+export const ticketSource: Record<string, string> = { customer_system: 'מערכת השירות של הלקוח', siksak: 'מערכת סיקסק (קבלן משנה)', legacy: 'ייבוא מהמערכת הישנה', manual: 'נפתחה כאן' }
+export const ticketSourceTone: Record<string, string> = { customer_system: 'bg-violet-100 text-violet-800', siksak: 'bg-teal-100 text-teal-800', legacy: 'bg-amber-50 text-amber-800', manual: 'bg-slate-100 text-slate-600' }
 export function sourceOf(t: { source?: { kind?: string; id?: string } | null; legacy_id?: string | null }): string {
-  if (t.source && t.source.kind) return 'customer_system'
+  if (t.source && t.source.kind) return t.source.kind === 'siksak' ? 'siksak' : 'customer_system'
   if (t.legacy_id) return 'legacy'
   return 'manual'
 }
@@ -60,4 +60,4 @@ export function periodLabel(period: string): string {
 export function currentPeriod(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 export function today(): string { return new Date().toISOString().slice(0, 10) }
 export function monthStart(): string { return `${currentPeriod()}-01` }
-export interface BlTicketSource { kind: string; dsn_masked?: string; supplier_name: string; customer_id: string; employee_id?: string | null; product_id?: string | null; enabled: boolean; updated_at?: string; last_sync?: { ok: boolean; error?: string; fetched_tickets?: number; fetched_comments?: number; tickets_created?: number; tickets_updated?: number; comments_created?: number; comments_skipped?: number; at: string; by?: string } }
+export interface BlTicketSource { id: string; prefix?: string; name?: string; kind_label?: string; group_name?: string; kind: string; dsn_masked?: string; supplier_name: string; customer_id: string; employee_id?: string | null; product_id?: string | null; enabled: boolean; updated_at?: string; last_sync?: { ok: boolean; error?: string; fetched_tickets?: number; fetched_comments?: number; tickets_created?: number; tickets_updated?: number; comments_created?: number; comments_skipped?: number; entries_created?: number; entries_updated?: number; linked?: number; employees_created?: number; at: string; by?: string } }

@@ -292,13 +292,16 @@ class LegacySupabaseIn(BaseModel):
 
 
 class TicketSourceIn(BaseModel):
-    """A customer's own service desk from which our assigned tickets are pulled."""
+    """An external ticket source: a customer's service desk (``supabase_pg``)
+    or a subcontractor's call system (``siksak``)."""
     kind: str = "supabase_pg"
+    name: str = Field(default="", max_length=120)
     dsn: Optional[str] = Field(default=None, max_length=600)      # write-only; omit to keep the stored one
-    supplier_name: str = Field(min_length=1, max_length=160)        # how we are named in the customer's system
-    customer_id: str
+    supplier_name: str = Field(min_length=1, max_length=160)        # how we are named in the remote system (supplier / client name)
+    customer_id: str                                                # the customer here that the remote work belongs to
     employee_id: Optional[str] = None
     product_id: Optional[str] = None
+    group_name: str = Field(default="", max_length=120)             # category for tickets created from the source
     enabled: bool = True
 
 
