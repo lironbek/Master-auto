@@ -113,6 +113,7 @@ def pull_vercel(store, org: str, ws: str, *, token: str, team_id: str, actor: st
     months = sorted({k[:7] for k in cache})
     settings = engine.settings_for(store, org, ws)
     existing = {e.get("legacy_id"): e for e in store.list("bl_expenses", organization_id=org, workspace_id=ws) if (e.get("legacy_id") or "").startswith("vercel:")}
+    rules = store.list("bl_expense_rules", organization_id=org, workspace_id=ws)
     inserted = updated = 0
     for month in months:
         by_cat: dict[str, Row] = {}
@@ -149,7 +150,10 @@ def pull_vercel(store, org: str, ws: str, *, token: str, team_id: str, actor: st
                     store.update("bl_expenses", cur["id"], organization_id=org, patch=fields)
                     updated += 1
             else:
-                store.insert("bl_expenses", {"id": new_id("exp"), "organization_id": org, "workspace_id": ws, "legacy_id": key, "created_at": iso(), **fields})
+                from billing.routes import apply_expense_rules
+                new_row = {"id": new_id("exp"), "organization_id": org, "workspace_id": ws, "legacy_id": key, "created_at": iso(), **fields}
+                apply_expense_rules(store, org, ws, new_row, rules)
+                store.insert("bl_expenses", new_row)
                 inserted += 1
     result = {"ok": not errors or fetched > 0, "fetched_days": fetched, "pending_days": max(0, len(missing) - fetched), "months": months,
               "inserted": inserted, "updated": updated, "errors": errors, "at": iso(), "by": actor}

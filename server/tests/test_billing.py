@@ -481,3 +481,45 @@ def test_siksak_subcontractor_calls_land_on_the_customer(client, monkeypatch):
 
 def tickets_count(client, h, ws):
     return len(client.get(f"/billing/tickets?workspace_id={ws}&status=all", headers=h).json())
+
+
+def test_expense_knowledge_rules_classify_existing_and_future_expenses(client):
+    from datetime import date, timedelta
+    h = _login(client)
+    ws = _ws(client, h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "נווה מיכאל"}, headers=h).json()
+    prev = (date.today().replace(day=1) - timedelta(days=1)).isoformat()
+    items = [{"external_id": "gw1", "vendor": "google", "name": "Google Workspace Business Starter – neve-michael.com", "amount": 1692.27, "currency": "ILS", "expense_date": prev, "source": "gmail"},
+             {"external_id": "gc1", "vendor": "google", "name": "Google Cloud Platform – חשבון 013043", "amount": 300, "currency": "ILS", "expense_date": prev, "source": "gmail"}]
+    assert client.post("/billing/expenses/import", json={"workspace_id": ws, "items": items}, headers=h).json()["inserted"] == 2
+    # explain one expense by hand
+    exp = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if "Cloud" in e["name"]][0]
+    r = client.patch(f"/billing/expenses/{exp['id']}", json={"explanation": "OCR לנווה מיכאל", "customer_id": cust["id"]}, headers=h).json()
+    assert r["explanation"] == "OCR לנווה מיכאל" and r["customer_id"] == cust["id"] and r["customer_name"] == "נווה מיכאל" and r["rebill"] is False
+    # teach the module: Google Workspace = mailboxes for Neve Michael, re-billed monthly
+    rule = client.post("/billing/expense-rules", json={"workspace_id": ws, "vendor": "google", "match": "Workspace", "customer_id": cust["id"], "rebill": True,
+                                                       "explanation": "תיבות מייל לנווה מיכאל, מחויב ללקוח מדי חודש"}, headers=h).json()
+    assert rule["applied"] == 1 and rule["rule"]["customer_name"] == "נווה מיכאל"
+    gw = [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if "Workspace" in e["name"]][0]
+    assert gw["customer_id"] == cust["id"] and gw["rebill"] is True and "תיבות מייל" in gw["explanation"] and gw["rule_id"] == rule["rule"]["id"]
+    # a future invoice of the same kind is classified on import; an unrelated one is not
+    more = [{"external_id": "gw2", "vendor": "google", "name": "Google Workspace Business Starter – neve-michael.com", "amount": 1700, "currency": "ILS", "expense_date": date.today().isoformat(), "source": "gmail"},
+            {"external_id": "sb9", "vendor": "supabase", "name": "Supabase Pro", "amount": 25, "currency": "USD", "expense_date": date.today().isoformat(), "source": "gmail"}]
+    client.post("/billing/expenses/import", json={"workspace_id": ws, "items": more}, headers=h)
+    by = {e["legacy_id"]: e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json()}
+    assert by["inv:google:gw2"]["rebill"] is True and by["inv:google:gw2"]["customer_id"] == cust["id"]
+    assert by["inv:supabase:sb9"].get("customer_id") in (None, "") and not by["inv:supabase:sb9"].get("rebill")
+    # a manual expense matching the rule is classified too, and a person's own explanation wins
+    m = client.post("/billing/expenses", json={"workspace_id": ws, "name": "Google Workspace extra seats", "amount": 50, "currency": "ILS", "category": "other", "explanation": "שלוש תיבות נוספות"}, headers=h).json()
+    assert m["customer_id"] is None    # no vendor field on a manual expense: the vendor part of the rule does not match
+    rules = client.get(f"/billing/expense-rules?workspace_id={ws}", headers=h).json()
+    assert len(rules) == 1 and rules[0]["vendor"] == "google"
+    # the customer's page lists the expenses and flags last month's re-billable amount
+    det = client.get(f"/billing/customers/{cust['id']}/detail", headers=h).json()
+    assert {e["legacy_id"] for e in det["expenses"]} >= {"inv:google:gw1", "inv:google:gw2", "inv:google:gc1"}
+    assert det["insights"]["metrics"]["rebill_prev_month"] == 1692.27
+    assert any("לחיוב מחדש" in f["title"] for f in det["insights"]["findings"])
+    # rules can be removed; classifications stay
+    assert client.delete(f"/billing/expense-rules/{rule['rule']['id']}", headers=h).json()["ok"]
+    assert client.get(f"/billing/expense-rules?workspace_id={ws}", headers=h).json() == []
+    assert [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e.get("legacy_id") == "inv:google:gw1"][0]["rebill"] is True

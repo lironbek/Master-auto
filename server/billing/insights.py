@@ -42,11 +42,21 @@ def _days(a: Any, b: Any) -> Optional[float]:
 
 
 def customer_insights(store, org: str, customer: Row, *, tickets: list[Row], entries: list[Row], charges: list[Row],
-                      subscriptions: list[Row], projects: list[Row], costs: list[Row], settings: Row) -> dict[str, Any]:
+                      subscriptions: list[Row], projects: list[Row], costs: list[Row], settings: Row, expenses: Optional[list[Row]] = None) -> dict[str, Any]:
     today = now().date()
     month = today.strftime("%Y-%m")
     rate = float(customer.get("hourly_rate") or settings.get("hourly_rate") or 0)
     findings: list[Row] = []
+    expenses = expenses or []
+    prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    rebill_prev = [e for e in expenses if e.get("rebill") and str(e.get("expense_date") or "")[:7] == prev_month]
+    rebill_prev_total = engine.money(sum(float(e.get("amount_ils") or 0) for e in rebill_prev))
+    if rebill_prev:
+        has_charge = any(str(c.get("period") or "") == prev_month for c in charges)
+        names = ", ".join(sorted({(e.get("vendor_label") or e.get("name") or "")[:40] for e in rebill_prev}))
+        findings.append({"level": "info" if has_charge else "warn", "title": f"הוצאות לחיוב מחדש ב-{prev_month}: {rebill_prev_total:,.0f} ₪",
+                         "detail": f"{names}. " + ("יש חיוב לתקופה; ודא שהסכום כלול בו." if has_charge else "אין עדיין חיוב לתקופה: הסכום צריך להיכנס לחיוב החודשי."),
+                         "action": "charges" if has_charge else "generate"})
 
     # --- time & billing -------------------------------------------------------
     unbilled = [e for e in entries if not e.get("billed_charge_id")]
@@ -160,7 +170,8 @@ def customer_insights(store, org: str, customer: Row, *, tickets: list[Row], ent
             "departments": [{"name": k, "tickets": v} for k, v in departments.most_common(6)],
             "contacts": [{"name": k, "tickets": v} for k, v in contacts.most_common(5)],
             "monthly_fixed": engine.money(monthly_fixed), "revenue_6m": engine.money(revenue_6m), "paid_6m": engine.money(paid_6m),
-            "unpaid_total": unpaid_total, "cost_6m": cost_6m, "projects": len(projects),
+            "unpaid_total": unpaid_total, "cost_6m": cost_6m, "projects": len(projects), "rebill_prev_month": rebill_prev_total,
+            "expenses_6m": engine.money(sum(float(e.get("amount_ils") or 0) for e in expenses if str(e.get("expense_date") or "")[:7] >= cutoff)),
         },
         "findings": findings,
     }

@@ -218,6 +218,9 @@ class ExpenseIn(BaseModel):
     description: str = Field(default="", max_length=2000)
     recurring: bool = False
     rate: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)   # manual FX override
+    customer_id: Optional[str] = None                                       # the customer this expense is for
+    rebill: bool = False                                                    # re-billed to that customer
+    explanation: str = Field(default="", max_length=2000)                   # what this expense is, in your words
 
 
 class ExpensePatch(BaseModel):
@@ -229,6 +232,22 @@ class ExpensePatch(BaseModel):
     description: Optional[str] = None
     recurring: Optional[bool] = None
     rate: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    customer_id: Optional[str] = None       # "" clears
+    rebill: Optional[bool] = None
+    explanation: Optional[str] = None
+
+
+class ExpenseRuleIn(BaseModel):
+    """Teach the module: expenses of this vendor whose name contains ``match``
+    are for ``customer_id`` (re-billed or not), with this explanation."""
+    workspace_id: str
+    vendor: str = Field(default="", max_length=60)
+    match: str = Field(default="", max_length=200)
+    customer_id: Optional[str] = None
+    category: Optional[str] = None
+    rebill: bool = False
+    explanation: str = Field(default="", max_length=2000)
+    apply_existing: bool = True
 
 
 class KnowledgeIn(BaseModel):

@@ -92,6 +92,7 @@ TYPED: dict[str, set[str]] = {
     "bl_charges": {"id", "organization_id", "workspace_id", "customer_id", "period", "status", "subtotal", "vat_pct", "vat", "total", "issued_at", "paid_at", "legacy_id", "created_at"},
     "bl_charge_lines": {"id", "organization_id", "workspace_id", "charge_id", "kind", "ref_id", "description", "quantity", "unit_price", "total", "legacy_id", "created_at"},
     "bl_expenses": {"id", "organization_id", "workspace_id", "name", "amount", "currency", "rate_used", "amount_ils", "category", "expense_date", "description", "recurring", "legacy_id", "created_at"},
+    "bl_expense_rules": {"id", "organization_id", "workspace_id", "vendor", "match", "customer_id", "category", "rebill", "explanation", "created_at"},
     "bl_knowledge": {"id", "organization_id", "workspace_id", "product_id", "title", "content", "category", "legacy_id", "created_at"},
     "bl_fx_rates": {"id", "organization_id", "currency", "rate_date", "rate", "created_at"},
     "bl_settings": {"id", "organization_id", "workspace_id", "created_at"},

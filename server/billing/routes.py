@@ -52,6 +52,7 @@ from .models import (
     ExpenseImportIn,
     ExpenseIn,
     ExpensePatch,
+    ExpenseRuleIn,
     ExternalUpdateIn,
     FxRateIn,
     GenerateIn,
@@ -243,10 +244,12 @@ def customer_detail(row_id: str, p: Principal = Depends(current_principal)):
     projects = _customer_projects(p, c)
     entries = [e for e in store.list("bl_time_entries", organization_id=org, workspace_id=ws) if e["ticket_id"] in {t["id"] for t in tickets}]
     costs = [x for pr in projects for x in store.list("cost_entries", organization_id=org, project_id=pr["id"])]
-    ins = insights.customer_insights(store, org, c, tickets=tickets, entries=entries, charges=charges, subscriptions=subs, projects=projects, costs=costs,
+    expenses = [e for e in store.list("bl_expenses", organization_id=org, workspace_id=c["workspace_id"]) if e.get("customer_id") == c["id"]]
+    ins = insights.customer_insights(store, org, c, tickets=tickets, entries=entries, charges=charges, subscriptions=subs, projects=projects, costs=costs, expenses=expenses,
                                      settings=engine.settings_for(store, org, ws))
     return {"customer": _customer_stats(p, [c])[0], "subscriptions": subs, "tickets": tickets, "charges": charges,
-            "hours_month": hours["total_minutes"], "usage_month": usage, "projects": projects, "insights": ins}
+            "hours_month": hours["total_minutes"], "usage_month": usage, "projects": projects, "insights": ins,
+            "expenses": sorted(expenses, key=lambda e: str(e.get("expense_date")), reverse=True)[:60]}
 
 
 def _customer_projects(p: Principal, c: Row) -> list[Row]:
@@ -858,10 +861,46 @@ def billing_overview(workspace_id: Optional[str] = None, months: int = Query(def
 
 # --- expenses -----------------------------------------------------------------
 
+def rule_matches(rule: Row, row: Row) -> bool:
+    v = (rule.get("vendor") or "").strip().lower()
+    m = (rule.get("match") or "").strip().lower()
+    if v and v != str(row.get("vendor") or "").lower():
+        return False
+    if m and m not in f"{row.get('name', '')} {row.get('description', '')}".lower():
+        return False
+    return bool(v or m)
+
+
+def apply_expense_rules(store, org: str, ws: str, row: Row, rules: Optional[list[Row]] = None) -> Row:
+    """Fill customer / category / rebill / explanation from the first matching
+    rule, without overriding what a person already set on the expense."""
+    rules = store.list("bl_expense_rules", organization_id=org, workspace_id=ws) if rules is None else rules
+    for r in rules:
+        if rule_matches(r, row):
+            patch: Row = {"rule_id": r["id"]}
+            if r.get("customer_id") and not row.get("customer_id"):
+                patch["customer_id"] = r["customer_id"]
+            if r.get("category") and row.get("category") in (None, "", "other"):
+                patch["category"] = r["category"]
+            if r.get("rebill") and not row.get("rebill"):
+                patch["rebill"] = True
+            if r.get("explanation") and not row.get("explanation"):
+                patch["explanation"] = r["explanation"]
+            row.update(patch)
+            return patch
+    return {}
+
+
 def _prep_expense(p: Principal, row: Row, current: Optional[Row]) -> None:
     _enum(row.get("currency"), CURRENCIES, "currency")
     _enum(row.get("category"), EXPENSE_CATEGORY, "category")
     row["expense_date"] = _date(row.get("expense_date"), now().date())
+    if row.get("customer_id"):
+        _ref(p, "bl_customers", row["customer_id"], row["workspace_id"], "customer")
+    elif row.get("customer_id") == "":
+        row["customer_id"] = None
+    if current is None:
+        apply_expense_rules(_store(), p.organization_id, row["workspace_id"], row)
     settings = engine.settings_for(_store(), p.organization_id, row["workspace_id"])
     manual = row.pop("rate", None)
     if manual:
@@ -873,7 +912,68 @@ def _prep_expense(p: Principal, row: Row, current: Optional[Row]) -> None:
     row["amount_ils"] = engine.money(float(row.get("amount") or 0) * rate)
 
 
-_crud("expenses", "bl_expenses", "exp", ExpenseIn, ExpensePatch, prepare=_prep_expense)
+def _enrich_expenses(p: Principal, rows: list[Row]) -> list[Row]:
+    if not rows:
+        return rows
+    names = _names(p, "bl_customers", sorted({r["workspace_id"] for r in rows}))
+    return [{"customer_id": None, "rebill": False, "explanation": "", **r, "customer_name": names.get(r.get("customer_id") or "", "")} for r in rows]
+
+
+_crud("expenses", "bl_expenses", "exp", ExpenseIn, ExpensePatch, prepare=_prep_expense, enrich=_enrich_expenses)
+
+
+# --- expense rules: teach the module what an expense is ---------------------
+
+@router.get("/expense-rules")
+def list_expense_rules(workspace_id: str, p: Principal = Depends(current_principal)):
+    require_workspace(p, workspace_id)
+    rules = _store().list("bl_expense_rules", organization_id=p.organization_id, workspace_id=workspace_id)
+    names = _names(p, "bl_customers", [workspace_id])
+    return [{**r, "customer_name": names.get(r.get("customer_id") or "", "")} for r in rules]
+
+
+@router.post("/expense-rules")
+def create_expense_rule(body: ExpenseRuleIn, p: Principal = Depends(current_principal)):
+    """Create a rule and (by default) apply it to the matching expenses that
+    already exist, so one explanation covers the whole history."""
+    ws = body.workspace_id
+    require_workspace(p, ws, WS_EDITOR)
+    if not (body.vendor.strip() or body.match.strip()):
+        raise HTTPException(status_code=422, detail="צריך ספק או תבנית התאמה")
+    if body.customer_id:
+        _ref(p, "bl_customers", body.customer_id, ws, "customer")
+    if body.category:
+        _enum(body.category, EXPENSE_CATEGORY, "category")
+    store, org = _store(), p.organization_id
+    rule = store.insert("bl_expense_rules", {"id": new_id("xrl"), "organization_id": org, "workspace_id": ws, "vendor": body.vendor.strip().lower(), "match": body.match.strip(),
+                                             "customer_id": body.customer_id or None, "category": body.category or None, "rebill": body.rebill, "explanation": body.explanation.strip(),
+                                             "created_at": iso(), "created_by": p.actor})
+    applied = 0
+    if body.apply_existing:
+        for e in store.list("bl_expenses", organization_id=org, workspace_id=ws):
+            if not rule_matches(rule, e):
+                continue
+            patch = {"rule_id": rule["id"]}
+            if rule.get("customer_id"):
+                patch["customer_id"] = rule["customer_id"]
+            if rule.get("category"):
+                patch["category"] = rule["category"]
+            patch["rebill"] = bool(rule.get("rebill"))
+            if rule.get("explanation"):
+                patch["explanation"] = rule["explanation"]
+            store.update("bl_expenses", e["id"], organization_id=org, patch=patch)
+            applied += 1
+    audit(p, "billing.expense_rule.create", detail=f"{ws} {rule['vendor']}/{rule['match']} applied={applied}")
+    names = _names(p, "bl_customers", [ws])
+    return {"rule": {**rule, "customer_name": names.get(rule.get("customer_id") or "", "")}, "applied": applied}
+
+
+@router.delete("/expense-rules/{rule_id}")
+def delete_expense_rule(rule_id: str, p: Principal = Depends(current_principal)):
+    row = get_in_workspace(p, "bl_expense_rules", rule_id, minimum=WS_EDITOR)
+    _store().delete("bl_expense_rules", rule_id, organization_id=p.organization_id)
+    audit(p, "billing.expense_rule.delete", detail=rule_id)
+    return {"ok": True, "workspace_id": row["workspace_id"]}
 
 
 @router.get("/exports/expenses.xlsx")
@@ -881,9 +981,11 @@ def export_expenses(workspace_id: str, p: Principal = Depends(current_principal)
     require_workspace(p, workspace_id)
     rows = sorted(_store().list("bl_expenses", organization_id=p.organization_id, workspace_id=workspace_id), key=lambda r: str(r.get("expense_date")), reverse=True)
     cat = {"software": "תוכנה", "database": "דאטהבייס", "staff": "עובדים", "equipment": "ציוד", "office": "משרד", "infra": "תשתית", "other": "אחר"}
-    data = exports.xlsx([("הוצאות", ["תאריך", "שם", "קטגוריה", "סכום", "מטבע", "שער", "סכום בש\"ח", "חוזרת", "תיאור"],
+    names = _names(p, "bl_customers", [workspace_id])
+    data = exports.xlsx([("הוצאות", ["תאריך", "שם", "קטגוריה", "סכום", "מטבע", "שער", "סכום בש\"ח", "חוזרת", "לקוח", "מחויב ללקוח", "הסבר", "תיאור"],
                           [[str(r.get("expense_date"))[:10], r["name"], cat.get(r.get("category"), r.get("category")), float(r.get("amount") or 0), r.get("currency"),
-                            float(r.get("rate_used") or 1), float(r.get("amount_ils") or 0), "כן" if r.get("recurring") else "לא", r.get("description", "")] for r in rows])])
+                            float(r.get("rate_used") or 1), float(r.get("amount_ils") or 0), "כן" if r.get("recurring") else "לא", names.get(r.get("customer_id") or "", ""),
+                            "כן" if r.get("rebill") else "", r.get("explanation", ""), r.get("description", "")] for r in rows])])
     return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": "attachment; filename=expenses.xlsx"})
 
@@ -1189,6 +1291,7 @@ VENDOR_NAMES = {"supabase": "Supabase", "vercel": "Vercel", "anthropic": "Anthro
 def _import_items(store, org: str, ws: str, items, actor_detail) -> Row:
     known = {e.get("legacy_id") for e in store.list("bl_expenses", organization_id=org, workspace_id=ws) if e.get("legacy_id")}
     settings = engine.settings_for(store, org, ws)
+    rules = store.list("bl_expense_rules", organization_id=org, workspace_id=ws)
     inserted, skipped, errors = 0, 0, []
     for it in items:
         key = f"inv:{it.vendor}:{it.external_id}"
@@ -1202,11 +1305,13 @@ def _import_items(store, org: str, ws: str, items, actor_detail) -> Row:
             errors.append({"external_id": it.external_id, "error": "invalid date"})
             continue
         rate, src = engine.fx_rate(store, org, it.currency.upper(), d, settings)
-        store.insert("bl_expenses", {"id": new_id("exp"), "organization_id": org, "workspace_id": ws, "name": it.name[:200], "amount": engine.money(it.amount),
-                                     "currency": it.currency.upper(), "rate_used": rate, "rate_source": src, "amount_ils": engine.money(it.amount * rate),
-                                     "category": VENDOR_CATEGORY.get(vendor, "other"), "expense_date": d.isoformat(), "description": it.description[:2000],
-                                     "recurring": True, "legacy_id": key, "vendor": vendor, "vendor_label": VENDOR_NAMES.get(vendor, it.vendor),
-                                     "invoice_number": it.invoice_number, "invoice_url": it.url, "project_hint": it.project_hint, "source": it.source, "created_at": iso()})
+        row = {"id": new_id("exp"), "organization_id": org, "workspace_id": ws, "name": it.name[:200], "amount": engine.money(it.amount),
+               "currency": it.currency.upper(), "rate_used": rate, "rate_source": src, "amount_ils": engine.money(it.amount * rate),
+               "category": VENDOR_CATEGORY.get(vendor, "other"), "expense_date": d.isoformat(), "description": it.description[:2000],
+               "recurring": True, "legacy_id": key, "vendor": vendor, "vendor_label": VENDOR_NAMES.get(vendor, it.vendor),
+               "invoice_number": it.invoice_number, "invoice_url": it.url, "project_hint": it.project_hint, "source": it.source, "created_at": iso()}
+        apply_expense_rules(store, org, ws, row, rules)
+        store.insert("bl_expenses", row)
         known.add(key)
         inserted += 1
     actor_detail(f"{ws} inserted={inserted} skipped={skipped} errors={len(errors)}")
