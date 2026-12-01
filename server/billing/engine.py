@@ -18,7 +18,7 @@ from cc.service import iso, new_id, now, parse_dt
 Row = dict[str, Any]
 
 DEFAULT_FX = {"USD": 3.7, "EUR": 4.0, "ILS": 1.0}
-DEFAULT_SETTINGS = {"vat_pct": 18.0, "hourly_rate": 0.0, "currency": "ILS", "ticket_prefix": "SC", "business": {}, "fx_defaults": DEFAULT_FX}
+DEFAULT_SETTINGS = {"vat_pct": 18.0, "hourly_rate": 0.0, "currency": "ILS", "ticket_prefix": "SC", "business": {}, "fx_defaults": DEFAULT_FX, "tickets_closed_before": None}
 
 
 def money(v: Any) -> float:

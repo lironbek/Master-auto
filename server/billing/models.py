@@ -280,6 +280,7 @@ class SettingsIn(BaseModel):
     ticket_prefix: Optional[str] = Field(default=None, max_length=10)
     business: Optional[dict[str, Any]] = None     # name, address, vat_id, phone, email
     fx_defaults: Optional[dict[str, float]] = None  # USD: 3.7, EUR: 4.0
+    tickets_closed_before: Optional[str] = Field(default=None, max_length=10)   # YYYY-MM-DD; "" clears
 
 
 class ImportIn(BaseModel):

@@ -1043,13 +1043,25 @@ def put_settings(workspace_id: str, body: SettingsIn, p: Principal = Depends(cur
     _enum(body.currency, CURRENCIES, "currency")
     org = p.organization_id
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    closed_n = 0
+    if "tickets_closed_before" in patch:
+        cutoff = engine.to_date(patch["tickets_closed_before"]) if patch["tickets_closed_before"] else None
+        if patch["tickets_closed_before"] and not cutoff:
+            raise HTTPException(status_code=422, detail="tickets_closed_before must be YYYY-MM-DD")
+        patch["tickets_closed_before"] = cutoff.isoformat() if cutoff else None
+        if cutoff:   # close the tickets of that period right away; the syncs keep them closed
+            for t in _store().list("bl_tickets", organization_id=org, workspace_id=workspace_id):
+                od = engine.to_date(str(t.get("opened_at") or "")[:10])
+                if od and od < cutoff and t.get("status") in ("open", "in_progress"):
+                    _store().update("bl_tickets", t["id"], organization_id=org, patch={"status": "closed", "closed_at": t.get("closed_at") or iso()})
+                    closed_n += 1
     rows = _store().list("bl_settings", organization_id=org, workspace_id=workspace_id)
     if rows:
         row = _store().update("bl_settings", rows[0]["id"], organization_id=org, patch=patch)
     else:
         row = _store().insert("bl_settings", {"id": f"set_{workspace_id}", "organization_id": org, "workspace_id": workspace_id, "created_at": iso(), **patch})
-    audit(p, "billing.settings.update", detail=f"{workspace_id} {','.join(patch)}")
-    return engine.settings_for(_store(), org, workspace_id)
+    audit(p, "billing.settings.update", detail=f"{workspace_id} {','.join(patch)}" + (f" closed={closed_n}" if closed_n else ""))
+    return {**engine.settings_for(_store(), org, workspace_id), "tickets_closed": closed_n}
 
 
 # --- import from the old system ----------------------------------------------

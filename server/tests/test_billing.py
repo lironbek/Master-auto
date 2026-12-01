@@ -523,3 +523,29 @@ def test_expense_knowledge_rules_classify_existing_and_future_expenses(client):
     assert client.delete(f"/billing/expense-rules/{rule['rule']['id']}", headers=h).json()["ok"]
     assert client.get(f"/billing/expense-rules?workspace_id={ws}", headers=h).json() == []
     assert [e for e in client.get(f"/billing/expenses?workspace_id={ws}", headers=h).json() if e.get("legacy_id") == "inv:google:gw1"][0]["rebill"] is True
+
+
+def test_tickets_closed_before_cutoff_survives_sync(client, monkeypatch):
+    from datetime import datetime, timezone
+    from billing import sources
+    h = _login(client)
+    ws = _ws(client, h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "נווה מיכאל"}, headers=h).json()
+    old = client.post("/billing/tickets", json={"workspace_id": ws, "customer_id": cust["id"], "title": "ישנה", "opened_at": "2026-10-20T08:00:00+00:00"}, headers=h).json()
+    new = client.post("/billing/tickets", json={"workspace_id": ws, "customer_id": cust["id"], "title": "חדשה", "opened_at": "2026-11-20T08:00:00+00:00"}, headers=h).json()
+    assert client.put(f"/billing/settings?workspace_id={ws}", json={"tickets_closed_before": "2026-11-xx"}, headers=h).status_code == 422
+    r = client.put(f"/billing/settings?workspace_id={ws}", json={"tickets_closed_before": "2026-11-01"}, headers=h).json()
+    assert r["tickets_closed_before"] == "2026-11-01" and r["tickets_closed"] == 1
+    assert client.get(f"/billing/tickets/{old['id']}", headers=h).json()["ticket"]["status"] == "closed"
+    assert client.get(f"/billing/tickets/{new['id']}", headers=h).json()["ticket"]["status"] == "open"
+    # a remote that still says "in progress" for an October ticket does not reopen it
+    client.put(f"/billing/sources?workspace_id={ws}", json={"dsn": "postgresql://r:pw@nm/postgres", "supplier_name": "לירון", "customer_id": cust["id"]}, headers=h)
+    monkeypatch.setattr(sources, "fetch_remote", lambda *a: ([{"id": "364", "title": "מחשב", "description": "", "status": "בטיפול", "priority": "בינוני", "requester": "", "department": "ציון",
+                                                                 "group_name": "ציון", "assignment": "לירון", "resolution": "", "created_at": datetime(2026, 10, 26, tzinfo=timezone.utc), "attachment_url": None, "closed_at": None},
+                                                                {"id": "557", "title": "מחשבים", "description": "", "status": "בטיפול", "priority": "בינוני", "requester": "", "department": "ציון",
+                                                                 "group_name": "ציון", "assignment": "לירון", "resolution": "", "created_at": datetime(2026, 11, 29, tzinfo=timezone.utc), "attachment_url": None, "closed_at": None}], []))
+    assert client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()["ok"]
+    by = {t.get("legacy_id"): t for t in client.get(f"/billing/tickets?workspace_id={ws}&status=all", headers=h).json()}
+    assert by["nm:364"]["status"] == "closed" and by["nm:364"]["closed_at"] and by["nm:557"]["status"] == "in_progress"
+    # clearing the rule
+    assert client.put(f"/billing/settings?workspace_id={ws}", json={"tickets_closed_before": ""}, headers=h).json()["tickets_closed_before"] is None

@@ -187,6 +187,7 @@ def apply(store, org: str, ws: str, src: Row, tickets: list[Row], comments: list
     next_number = max([int(t.get("number") or 0) for t in existing.values()] + [int(t.get("number") or 0) for t in store.list("bl_tickets", organization_id=org, workspace_id=ws)] + [0]) + 1
     rep = {"tickets_created": 0, "tickets_updated": 0, "comments_created": 0, "comments_skipped": 0}
     ids: dict[str, str] = {}
+    cutoff = closed_before(store, org, ws)
     prefix = src.get("prefix") or "nm"
     for r in tickets:
         legacy = f"{prefix}:{r['id']}"
@@ -195,6 +196,8 @@ def apply(store, org: str, ws: str, src: Row, tickets: list[Row], comments: list
         if r.get("resolution"):
             desc = f"{desc}\n\nסיכום טיפול (מהמערכת של הלקוח): {r['resolution'].strip()}".strip()
         opened = _dt(r.get("created_at")) or now()
+        if cutoff and opened.date() < cutoff and status not in ("closed", "resolved"):
+            status = "closed"
         closed = _dt(r.get("closed_at")) if status in ("closed", "resolved") else None
         if status in ("closed", "resolved") and not closed:
             closed = opened
@@ -232,6 +235,17 @@ def apply(store, org: str, ws: str, src: Row, tickets: list[Row], comments: list
     return rep
 
 
+def closed_before(store, org: str, ws: str) -> Optional[date]:
+    """Workspace rule: tickets opened before this date count as closed, whatever
+    the remote system still says (the owner archived that period)."""
+    row = _settings_row(store, org, ws) or {}
+    v = row.get("tickets_closed_before")
+    try:
+        return date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
 def _first_line(text: str, limit: int = 200) -> str:
     for line in (text or "").splitlines():
         if line.strip():
@@ -255,6 +269,7 @@ def apply_siksak(store, org: str, ws: str, src: Row, calls: list[Row]) -> dict[s
     entries = {e.get("legacy_id"): e for e in store.list("bl_time_entries", organization_id=org, workspace_id=ws) if e.get("legacy_id")}
     employees = {e["name"]: e for e in store.list("bl_employees", organization_id=org, workspace_id=ws)}
     rep = {"tickets_created": 0, "tickets_updated": 0, "entries_created": 0, "entries_updated": 0, "linked": 0, "employees_created": 0}
+    cutoff = closed_before(store, org, ws)
 
     def employee_for(tech: str) -> Optional[str]:
         tech = (tech or "").strip()
@@ -272,6 +287,8 @@ def apply_siksak(store, org: str, ws: str, src: Row, calls: list[Row]) -> dict[s
         desc = (c.get("description") or "").strip()
         status = SIKSAK_STATUS.get(str(c.get("status") or "").strip(), "open")
         opened = _dt(c.get("date")) or _dt(c.get("created_at")) or now()
+        if cutoff and opened.date() < cutoff and status not in ("closed", "resolved"):
+            status = "closed"
         tech = (c.get("technician_name") or "").strip()
         meta = f"{c.get('call_number') or ''} · {tech}" + (f" · {SIKSAK_BILLING.get(c.get('billing_type'), c.get('billing_type'))}" if c.get("billing_type") else "") \
             + (" · ביצוע מרחוק" if c.get("performed_at") == "remote" else " · ביצוע באתר" if c.get("performed_at") == "onsite" else "") + (" · ללא חיוב" if c.get("no_charge") else "")

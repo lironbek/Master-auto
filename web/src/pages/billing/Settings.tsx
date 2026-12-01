@@ -34,7 +34,7 @@ export default function BlSettingsPage() {
   async function save(e: FormEvent) {
     e.preventDefault(); const fd = new FormData(e.target as HTMLFormElement)
     try {
-      await api.put(`/billing/settings?workspace_id=${ws}`, { vat_pct: Number(fd.get('vat_pct')), hourly_rate: Number(fd.get('hourly_rate')), ticket_prefix: fd.get('ticket_prefix'), fx_defaults: { USD: Number(fd.get('usd')), EUR: Number(fd.get('eur')) },
+      await api.put(`/billing/settings?workspace_id=${ws}`, { vat_pct: Number(fd.get('vat_pct')), hourly_rate: Number(fd.get('hourly_rate')), ticket_prefix: fd.get('ticket_prefix'), tickets_closed_before: String(fd.get('tickets_closed_before') ?? ''), fx_defaults: { USD: Number(fd.get('usd')), EUR: Number(fd.get('eur')) },
         business: { name: fd.get('b_name'), address: fd.get('b_address'), vat_id: fd.get('b_vat'), phone: fd.get('b_phone'), email: fd.get('b_email') } })
       setNote('ההגדרות נשמרו.'); load()
     } catch (err) { setError(err) }
@@ -91,6 +91,7 @@ export default function BlSettingsPage() {
               <Field label="קידומת מספר קריאה"><input className="input ltr" name="ticket_prefix" defaultValue={s.ticket_prefix} maxLength={10} /></Field>
               <Field label="שער ברירת מחדל USD"><input className="input ltr" name="usd" type="number" step="0.0001" defaultValue={s.fx_defaults.USD} /></Field>
               <Field label="שער ברירת מחדל EUR"><input className="input ltr" name="eur" type="number" step="0.0001" defaultValue={s.fx_defaults.EUR} /></Field>
+              <Field label="קריאות שנפתחו לפני תאריך זה נחשבות סגורות" hint="נסגרות מיד, והסנכרון ממערכות חיצוניות לא יפתח אותן מחדש. ריק = כבוי"><input className="input ltr" name="tickets_closed_before" type="date" defaultValue={s.tickets_closed_before ?? ''} /></Field>
               <div className="md:col-span-3 mt-2 text-sm font-semibold text-slate-700">פרטי העסק (מודפסים בחיוב ובדוחות)</div>
               <Field label="שם העסק"><input className="input" name="b_name" defaultValue={s.business.name ?? ''} /></Field>
               <Field label="ח.פ. / ע.מ."><input className="input ltr" name="b_vat" defaultValue={s.business.vat_id ?? ''} /></Field>
