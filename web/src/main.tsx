@@ -7,6 +7,8 @@ import { WorkspaceProvider } from './workspace'
 import Layout from './components/Layout'
 import { Spinner } from './components/ui'
 import Login from './pages/Login'
+import { ForgotPassword, ResetPassword } from './pages/PasswordReset'
+import ChangePassword from './pages/ChangePassword'
 // Control center
 import Overview from './pages/cc/Overview'
 import CcProjects from './pages/cc/Projects'
@@ -63,6 +65,8 @@ function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/u/:token" element={<ExternalUpdate />} />
       <Route element={<Protected />}>
         <Route index element={<Overview />} />
@@ -80,6 +84,7 @@ function App() {
         <Route path="agents/runs/:id" element={<AgentRunPage />} />
         <Route path="alerts" element={<Alerts />} />
         <Route path="users" element={<UsersPage />} />
+        <Route path="account/password" element={<ChangePassword />} />
         <Route path="workspaces" element={<Workspaces />} />
         <Route path="billing">
           <Route index element={<BillingDashboard />} />

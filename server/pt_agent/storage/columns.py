@@ -15,6 +15,8 @@ TYPED: dict[str, set[str]] = {
     "users": {"id", "organization_id", "email", "display_name", "created_at"},
     "memberships": {"id", "organization_id", "user_id", "role", "created_at"},
     "sessions": {"id", "organization_id", "user_id", "token_hash", "expires_at", "created_at"},
+    # --- Password reset (migration 0010) ---
+    "password_reset_tokens": {"id", "organization_id", "user_id", "token_hash", "expires_at", "used_at", "created_at"},
     "projects": {"id", "organization_id", "name", "description", "created_at"},
     "authorizations": {
         "id", "organization_id", "project_id", "valid_from", "valid_until",
@@ -103,7 +105,7 @@ NO_DATA_COLUMN = {"audit_events", "evidence_access_log"}
 
 # Tables whose rows may be looked up without an organisation filter
 # (authentication bootstrap only).
-GLOBAL_LOOKUP_TABLES = {"users", "sessions", "organizations"}
+GLOBAL_LOOKUP_TABLES = {"users", "sessions", "organizations", "password_reset_tokens"}
 
 # Timestamp column used for ordering.
 ORDER_COLUMN = {"audit_events": "at", "evidence_access_log": "at", "activity_events": "occurred_at", "usage_entries": "occurred_at",
