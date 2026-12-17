@@ -24,6 +24,23 @@ Vercel Authentication כבוי בשני הפרויקטים: האפליקציה �
 | `RESEND_API_KEY`, `CC_ALERT_EMAIL_TO`, `CC_ALERT_EMAIL_FROM` | אופציונלי | התראות באימייל דרך Resend |
 | `CC_PUBLIC_URL` | אופציונלי | קישור חזרה למערכת בתוך ההתראות |
 
+
+### איפוס סיסמה ("שכחתי סיסמה")
+
+מיגרציה 0010_password_reset.sql יוצרת את הטבלה password_reset_tokens ומוחלת אוטומטית ב-cold start
+(PT_AUTO_MIGRATE, ברירת מחדל פעיל). כדי שמייל האיפוס יישלח בפועל צריך ספק דואר אחד:
+
+| משתנה | חובה? | תיאור |
+|---|---|---|
+| RESEND_API_KEY | אחת משתי האפשרויות | שליחה דרך Resend (אותו מפתח כמו התראות) |
+| SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASSWORD, SMTP_STARTTLS (1), SMTP_SSL (0) | אחת משתי האפשרויות | שליחה דרך SMTP |
+| PASSWORD_RESET_EMAIL_FROM | אופציונלי | כתובת השולח; ברירת מחדל CC_ALERT_EMAIL_FROM, ואחרת control-center@resend.dev |
+| CC_PUBLIC_URL | חובה לשליחה | כתובת ה-UI שממנה נבנה הקישור /reset-password?token=... |
+
+בלי ספק דואר או בלי CC_PUBLIC_URL הבקשה עדיין מחזירה את ההודעה הכללית, אך לא נשלח מייל;
+הכשל נרשם ב-audit (auth.password_reset.request / email_not_sent). חלופה בלי מייל: מנהל ארגון
+יכול לקבוע סיסמה חדשה למשתמש ממסך המשתמשים.
+
 אומת: `GET /healthz` מחזיר `"storage":"postgres"`, `"secrets":true` ו-`migrations.ran=true`,
 וגם `GET /api/healthz` דרך ה-UI. סיסמת תפקיד ה-DB `pt_app` סובבה ב-7.11.2026 ועודכנה
 גם בפרויקט `pt` הישן. הסיסמאות עצמן אינן ברפו.

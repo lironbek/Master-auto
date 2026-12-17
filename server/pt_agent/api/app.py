@@ -42,6 +42,7 @@ from ..reports import render_json, render_markdown
 from ..storage import backend_name, get_store, postgres_dsn
 from .auth import Principal, current_principal, require_role
 from .auth import router as auth_router
+from .password_reset import router as password_reset_router
 
 _migration_state: dict = {"ran": False, "applied": [], "error": ""}
 
@@ -73,6 +74,7 @@ app.add_middleware(
     allow_methods=["*"], allow_headers=["*"],
 )
 app.include_router(auth_router)
+app.include_router(password_reset_router)
 
 # The vault is the redaction gate for evidence submitted through the API.
 _vault = EvidenceVault()

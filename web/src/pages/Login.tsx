@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { Shield } from 'lucide-react'
 import { useAuth } from '../auth'
 import { ErrorBox, Field } from '../components/ui'
@@ -13,6 +13,8 @@ export default function Login() {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const location = useLocation()
+  const justReset = Boolean((location.state as { reset?: boolean } | null)?.reset)
 
   if (me) return <Navigate to="/" replace />
 
@@ -39,6 +41,9 @@ export default function Login() {
           <button className={`flex-1 rounded-md py-1.5 ${mode === 'login' ? 'bg-white shadow font-semibold' : 'text-slate-600'}`} onClick={() => setMode('login')}>כניסה</button>
           <button className={`flex-1 rounded-md py-1.5 ${mode === 'register' ? 'bg-white shadow font-semibold' : 'text-slate-600'}`} onClick={() => setMode('register')}>פתיחת ארגון חדש</button>
         </div>
+        {justReset && (
+          <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">הסיסמה עודכנה. אפשר להתחבר עם הסיסמה החדשה.</div>
+        )}
         <form onSubmit={submit} className="space-y-3">
           {mode === 'register' && (
             <>
@@ -52,6 +57,7 @@ export default function Login() {
           </Field>
           <ErrorBox error={error} />
           <button className="btn-primary w-full justify-center" disabled={busy}>{mode === 'login' ? 'כניסה' : 'פתיחת ארגון וכניסה'}</button>
+          {mode === 'login' && <Link to="/forgot-password" className="block text-center text-sm text-indigo-600">שכחתי סיסמה</Link>}
         </form>
         <p className="mt-4 text-xs text-slate-400">הרשאה לבדיקה אינה נובעת מעצם הזנת כתובת אתר. כל ריצה מחייבת חוזה בדיקה מאושר.</p>
       </div>

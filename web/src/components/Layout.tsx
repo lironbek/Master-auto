@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
+import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { role, t } from '../i18n'
@@ -100,7 +100,8 @@ export default function Layout() {
         <div className="border-t border-white/70 p-4 text-xs">
           <div className="font-medium text-slate-800">{name}</div>
           <div className="text-slate-500">{t(role, me?.user.role)} · {me?.organization.name}</div>
-          <button onClick={logout} className="mt-3 flex items-center gap-2 text-slate-600 hover:text-rose-700"><LogOut className="h-4 w-4" /> יציאה</button>
+          <NavLink to="/account/password" className="mt-3 flex items-center gap-2 text-slate-600 hover:text-indigo-700"><KeyRound className="h-4 w-4" /> החלפת סיסמה</NavLink>
+          <button onClick={logout} className="mt-2 flex items-center gap-2 text-slate-600 hover:text-rose-700"><LogOut className="h-4 w-4" /> יציאה</button>
         </div>
       </aside>
       <main className="min-w-0 flex-1">
