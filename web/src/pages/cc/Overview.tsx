@@ -6,6 +6,7 @@ import { Card, Empty, ErrorBox, Spinner } from '../../components/ui'
 import { BrandIcon, BrandTile, hasBrand } from '../../components/brand'
 import { DayBars, Donut, Sparkline } from '../../components/charts'
 import { EventRow, FirstWorkspace } from '../../components/cc'
+import OfficeStrip from '../../components/OfficeStrip'
 import { alertKind, fmtDate, fmtRel, provider, qty, t } from '../../i18n'
 import { useWorkspace } from '../../workspace'
 
@@ -149,6 +150,8 @@ export default function Overview() {
         <StatTile label="פריסות השבוע" value={qty(st.this_week.deployments)} icon={<Rocket className="h-5 w-5" />} tint="bg-amber-100 text-amber-700" tone="amber"
           spark={spark(d => d.deployments)} delta={<Delta now={st.this_week.deployments} before={st.prev_week.deployments} />} to="/sessions" />
       </div>
+
+      <OfficeStrip />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title={<span className="flex items-center gap-2"><Boxes className="h-4 w-4 text-indigo-500" /> מה קיים</span>} actions={<Link to="/assets" className="text-xs font-semibold text-indigo-600">הכול</Link>}>

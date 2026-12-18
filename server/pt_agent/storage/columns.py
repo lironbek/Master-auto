@@ -98,6 +98,11 @@ TYPED: dict[str, set[str]] = {
     "bl_knowledge": {"id", "organization_id", "workspace_id", "product_id", "title", "content", "category", "legacy_id", "created_at"},
     "bl_fx_rates": {"id", "organization_id", "currency", "rate_date", "rate", "created_at"},
     "bl_settings": {"id", "organization_id", "workspace_id", "created_at"},
+    # --- Office (migration 0011) ---
+    "office_floors": {"id", "organization_id", "workspace_id", "name", "kind", "ord", "legacy_id", "created_at"},
+    "office_agents": {"id", "organization_id", "workspace_id", "floor_id", "slug", "name", "is_manager", "status", "updated_at", "created_at"},
+    "office_events": {"id", "organization_id", "workspace_id", "agent_id", "status", "at", "created_at"},
+    "office_docs": {"id", "organization_id", "workspace_id", "agent_id", "kind", "title", "created_at"},
 }
 
 # Tables that have no `data` column.
@@ -109,7 +114,7 @@ GLOBAL_LOOKUP_TABLES = {"users", "sessions", "organizations", "password_reset_to
 
 # Timestamp column used for ordering.
 ORDER_COLUMN = {"audit_events": "at", "evidence_access_log": "at", "activity_events": "occurred_at", "usage_entries": "occurred_at",
-                "bl_tickets": "opened_at", "bl_time_entries": "entry_date", "bl_expenses": "expense_date"}
+                "bl_tickets": "opened_at", "bl_time_entries": "entry_date", "bl_expenses": "expense_date", "office_events": "at"}
 
 # Only these tables may be addressed by the generic store API.
 ALLOWED_TABLES = set(TYPED)

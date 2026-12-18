@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
+import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Building2, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { role, t } from '../i18n'
@@ -9,6 +9,7 @@ import { useWorkspace } from '../workspace'
 type Item = { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean; tint: string }
 const main: Item[] = [
   { to: '/', label: 'לוח בקרה', icon: LayoutDashboard, end: true, tint: 'bg-indigo-100 text-indigo-600' },
+  { to: '/office', label: 'המשרד', icon: Building2, tint: 'bg-orange-100 text-orange-600' },
   { to: '/projects', label: 'פרויקטים', icon: FolderKanban, tint: 'bg-teal-100 text-teal-700' },
   { to: '/sessions', label: 'סשנים', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
   { to: '/assets', label: 'קטלוג נכסים', icon: Boxes, tint: 'bg-violet-100 text-violet-700' },
