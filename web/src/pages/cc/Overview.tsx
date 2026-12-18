@@ -7,6 +7,7 @@ import { BrandIcon, BrandTile, hasBrand } from '../../components/brand'
 import { DayBars, Donut, Sparkline } from '../../components/charts'
 import { EventRow, FirstWorkspace } from '../../components/cc'
 import OfficeStrip from '../../components/OfficeStrip'
+import MoneyStrip from '../../components/MoneyStrip'
 import { alertKind, fmtDate, fmtRel, provider, qty, t } from '../../i18n'
 import { useWorkspace } from '../../workspace'
 
@@ -151,6 +152,7 @@ export default function Overview() {
           spark={spark(d => d.deployments)} delta={<Delta now={st.this_week.deployments} before={st.prev_week.deployments} />} to="/sessions" />
       </div>
 
+      <MoneyStrip />
       <OfficeStrip />
 
       <div className="grid gap-4 lg:grid-cols-3">

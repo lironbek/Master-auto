@@ -1,51 +1,62 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Building2, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Building2, ChevronDown, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { role, t } from '../i18n'
 import { useWorkspace } from '../workspace'
 
 type Item = { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean; tint: string }
-const main: Item[] = [
-  { to: '/', label: 'לוח בקרה', icon: LayoutDashboard, end: true, tint: 'bg-indigo-100 text-indigo-600' },
-  { to: '/office', label: 'המשרד', icon: Building2, tint: 'bg-orange-100 text-orange-600' },
-  { to: '/projects', label: 'פרויקטים', icon: FolderKanban, tint: 'bg-teal-100 text-teal-700' },
-  { to: '/sessions', label: 'סשנים', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
-  { to: '/assets', label: 'קטלוג נכסים', icon: Boxes, tint: 'bg-violet-100 text-violet-700' },
-  { to: '/connections', label: 'אינטגרציות', icon: Link2, tint: 'bg-amber-100 text-amber-700' },
-  { to: '/inbox', label: 'תיבת מיון', icon: Inbox, tint: 'bg-rose-100 text-rose-600' },
-  { to: '/costs', label: 'עלויות', icon: Coins, tint: 'bg-emerald-100 text-emerald-700' },
-  { to: '/usage', label: 'אנליטיקות', icon: BarChart3, tint: 'bg-fuchsia-100 text-fuchsia-700' },
-  { to: '/agents', label: 'סוכנים ובוטים', icon: Bot, tint: 'bg-cyan-100 text-cyan-700' },
-  { to: '/alerts', label: 'התראות', icon: Bell, tint: 'bg-orange-100 text-orange-600' },
+type Group = { title: string; items: Item[]; more?: boolean }
+
+// Grouped by what Liron looks for, not by module: home, projects, money, customers, the office, and the rest under "עוד".
+const groups: Group[] = [
+  { title: '', items: [
+    { to: '/', label: 'בית', icon: LayoutDashboard, end: true, tint: 'bg-indigo-100 text-indigo-600' },
+  ] },
+  { title: 'פרויקטים', items: [
+    { to: '/projects', label: 'כל הפרויקטים', icon: FolderKanban, tint: 'bg-teal-100 text-teal-700' },
+    { to: '/sessions', label: 'סשנים', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
+    { to: '/alerts', label: 'התראות', icon: Bell, tint: 'bg-orange-100 text-orange-600' },
+    { to: '/inbox', label: 'תיבת מיון', icon: Inbox, tint: 'bg-rose-100 text-rose-600' },
+  ] },
+  { title: 'כסף', items: [
+    { to: '/money', label: 'תמונת כסף', icon: Wallet, tint: 'bg-emerald-100 text-emerald-700' },
+    { to: '/billing/charges', label: 'חיובים', icon: Receipt, tint: 'bg-indigo-100 text-indigo-700' },
+    { to: '/billing/expenses', label: 'הוצאות', icon: Receipt, tint: 'bg-rose-100 text-rose-600' },
+    { to: '/costs', label: 'עלויות ענן ו־AI', icon: Coins, tint: 'bg-amber-100 text-amber-700' },
+    { to: '/billing/reports/hours', label: 'דוח שעות', icon: Clock, tint: 'bg-cyan-100 text-cyan-700' },
+  ] },
+  { title: 'לקוחות ושירות', items: [
+    { to: '/billing/customers', label: 'לקוחות', icon: Users, tint: 'bg-teal-100 text-teal-700' },
+    { to: '/billing/tickets', label: 'קריאות שירות', icon: Wrench, tint: 'bg-amber-100 text-amber-700' },
+    { to: '/billing/activities', label: 'פעילויות', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
+    { to: '/billing/knowledge', label: 'מאגר ידע', icon: BookOpen, tint: 'bg-fuchsia-100 text-fuchsia-700' },
+  ] },
+  { title: 'המשרד וסוכנים', items: [
+    { to: '/office', label: 'המשרד', icon: Building2, tint: 'bg-orange-100 text-orange-600' },
+    { to: '/agents', label: 'סוכנים ובוטים', icon: Bot, tint: 'bg-cyan-100 text-cyan-700' },
+  ] },
+  { title: 'עוד', more: true, items: [
+    { to: '/billing', label: 'לוח חיוב', icon: LayoutDashboard, end: true, tint: 'bg-emerald-100 text-emerald-700' },
+    { to: '/billing/catalog', label: 'מוצרים ושירותים', icon: Package, tint: 'bg-violet-100 text-violet-700' },
+    { to: '/billing/employees', label: 'עובדים', icon: UserCog, tint: 'bg-orange-100 text-orange-600' },
+    { to: '/billing/settings', label: 'הגדרות חיוב', icon: Settings, tint: 'bg-slate-200 text-slate-700' },
+    { to: '/assets', label: 'קטלוג נכסים', icon: Boxes, tint: 'bg-violet-100 text-violet-700' },
+    { to: '/usage', label: 'אנליטיקות', icon: BarChart3, tint: 'bg-fuchsia-100 text-fuchsia-700' },
+    { to: '/connections', label: 'אינטגרציות', icon: Link2, tint: 'bg-amber-100 text-amber-700' },
+    { to: '/workspaces', label: 'תחומים (מרחבים)', icon: Layers, tint: 'bg-indigo-100 text-indigo-700' },
+    { to: '/users', label: 'משתמשים', icon: Users, tint: 'bg-emerald-100 text-emerald-700' },
+    { to: '/security', label: 'סקרי אבטחה', icon: ShieldCheck, end: true, tint: 'bg-indigo-100 text-indigo-600' },
+    { to: '/security/projects', label: 'אבטחה: פרויקטים', icon: FolderKanban, tint: 'bg-teal-100 text-teal-700' },
+    { to: '/security/runs', label: 'אבטחה: ריצות', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
+    { to: '/security/findings', label: 'אבטחה: ממצאים', icon: ShieldCheck, tint: 'bg-rose-100 text-rose-600' },
+    { to: '/security/evidence', label: 'כספת ראיות', icon: Vault, tint: 'bg-violet-100 text-violet-700' },
+    { to: '/security/reports', label: 'דוחות אבטחה', icon: ClipboardList, tint: 'bg-amber-100 text-amber-700' },
+    { to: '/security/audit', label: 'ביקורת', icon: ClipboardList, tint: 'bg-slate-100 text-slate-600' },
+  ] },
 ]
-const security: Item[] = [
-  { to: '/security', label: 'לוח סקרים', icon: ShieldCheck, end: true, tint: 'bg-indigo-100 text-indigo-600' },
-  { to: '/security/projects', label: 'פרויקטים והיקף', icon: FolderKanban, tint: 'bg-teal-100 text-teal-700' },
-  { to: '/security/runs', label: 'ריצות', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
-  { to: '/security/findings', label: 'ממצאים', icon: ShieldCheck, tint: 'bg-rose-100 text-rose-600' },
-  { to: '/security/evidence', label: 'כספת ראיות', icon: Vault, tint: 'bg-violet-100 text-violet-700' },
-  { to: '/security/reports', label: 'דוחות', icon: ClipboardList, tint: 'bg-amber-100 text-amber-700' },
-  { to: '/security/audit', label: 'ביקורת', icon: ClipboardList, tint: 'bg-slate-100 text-slate-600' },
-]
-const billing: Item[] = [
-  { to: '/billing', label: 'לוח חיוב', icon: LayoutDashboard, end: true, tint: 'bg-emerald-100 text-emerald-700' },
-  { to: '/billing/customers', label: 'לקוחות', icon: Users, tint: 'bg-teal-100 text-teal-700' },
-  { to: '/billing/catalog', label: 'מוצרים ושירותים', icon: Package, tint: 'bg-violet-100 text-violet-700' },
-  { to: '/billing/tickets', label: 'קריאות שירות', icon: Wrench, tint: 'bg-amber-100 text-amber-700' },
-  { to: '/billing/activities', label: 'פעילויות', icon: Activity, tint: 'bg-sky-100 text-sky-700' },
-  { to: '/billing/charges', label: 'חיובים', icon: Wallet, tint: 'bg-indigo-100 text-indigo-700' },
-  { to: '/billing/reports/hours', label: 'דוח שעות', icon: Clock, tint: 'bg-cyan-100 text-cyan-700' },
-  { to: '/billing/expenses', label: 'הוצאות', icon: Receipt, tint: 'bg-rose-100 text-rose-600' },
-  { to: '/billing/knowledge', label: 'מאגר ידע', icon: BookOpen, tint: 'bg-fuchsia-100 text-fuchsia-700' },
-  { to: '/billing/employees', label: 'עובדים', icon: UserCog, tint: 'bg-orange-100 text-orange-600' },
-  { to: '/billing/settings', label: 'הגדרות חיוב', icon: Settings, tint: 'bg-slate-200 text-slate-700' },
-]
-const admin: Item[] = [
-  { to: '/workspaces', label: 'מרחבים', icon: Layers, tint: 'bg-indigo-100 text-indigo-700' },
-  { to: '/users', label: 'משתמשים', icon: Users, tint: 'bg-emerald-100 text-emerald-700' },
-]
+const allItems = groups.flatMap(g => g.items)
 
 function Nav({ items }: { items: Item[] }) {
   return <>{items.map(({ to, label, icon: Icon, end, tint }) => (
@@ -54,13 +65,55 @@ function Nav({ items }: { items: Item[] }) {
     </NavLink>))}</>
 }
 
+function SideNav() {
+  const { pathname } = useLocation()
+  const moreItems = groups.find(g => g.more)?.items ?? []
+  const inMore = moreItems.some(i => i.end ? pathname === i.to : pathname === i.to || pathname.startsWith(i.to + '/'))
+    && !allItems.filter(i => !moreItems.includes(i)).some(i => i.end ? pathname === i.to : pathname === i.to || pathname.startsWith(i.to + '/'))
+  const [open, setOpen] = useState(inMore)
+  return <>{groups.map(g => g.more ? (
+    <div key={g.title}>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open || inMore} className="flex w-full items-center justify-between px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-600">
+        {g.title} <ChevronDown className={`h-3.5 w-3.5 transition ${open || inMore ? 'rotate-180' : ''}`} />
+      </button>
+      {(open || inMore) && <Nav items={g.items} />}
+    </div>
+  ) : (
+    <div key={g.title || 'home'}>
+      {g.title && <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{g.title}</div>}
+      <Nav items={g.items} />
+    </div>
+  ))}</>
+}
+
+const areaTint: Record<string, string> = { work: 'bg-sky-500', client: 'bg-violet-500', personal: 'bg-emerald-500' }
+
+/** The area switcher: every screen filters by the area picked here (areas are the workspaces). */
+function AreaSwitcher() {
+  const { workspaces, current, setCurrent } = useWorkspace()
+  const areas = workspaces.filter(w => w.kind !== 'trash' && !w.archived_at)
+  if (!areas.length) return null
+  const chip = (active: boolean) => `inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition ${active ? 'bg-slate-900 font-semibold text-white shadow-sm' : 'bg-white/80 text-slate-600 ring-1 ring-white hover:bg-white'}`
+  return (
+    <div className="flex items-center gap-2 overflow-x-auto px-4 pb-1 md:px-6" role="radiogroup" aria-label="תחום">
+      <span className="shrink-0 text-xs font-semibold text-slate-400">תחום:</span>
+      <button type="button" role="radio" aria-checked={!current} className={chip(!current)} onClick={() => setCurrent(null)}>הכל</button>
+      {areas.map(w => (
+        <button key={w.id} type="button" role="radio" aria-checked={current?.id === w.id} className={chip(current?.id === w.id)} onClick={() => setCurrent(w.id)}>
+          <span className={`h-2 w-2 rounded-full ${areaTint[w.kind] ?? 'bg-slate-400'}`} aria-hidden="true" />{w.name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function initials(name: string): string {
   return name.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(s => s[0]?.toUpperCase() ?? '').join('') || '?'
 }
 
 export default function Layout() {
   const { me, logout } = useAuth()
-  const { workspaces, current, setCurrent } = useWorkspace()
+  const { current } = useWorkspace()
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [alertCount, setAlertCount] = useState(0)
@@ -71,12 +124,6 @@ export default function Layout() {
   }, [current?.id])
   const viewer = me?.user.role === 'auditor' || me?.user.role === 'client' || me?.user.role === 'executive'
   const name = me?.user.display_name || me?.user.email || ''
-  const selector = (
-    <select className="input w-44 rounded-xl border-white/70 bg-white/80" value={current?.id ?? ''} onChange={e => setCurrent(e.target.value || null)} aria-label="מרחב">
-      <option value="">כל המרחבים</option>
-      {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-    </select>
-  )
   return (
     <div className="flex min-h-screen">
       <aside className="hidden w-64 shrink-0 flex-col border-l border-white/60 bg-white/60 backdrop-blur md:flex">
@@ -85,13 +132,7 @@ export default function Layout() {
           <div><div className="text-base font-bold">מרכז הבקרה</div><div className="text-xs text-slate-500">כל הפרויקטים במקום אחד</div></div>
         </div>
         <nav className="flex-1 space-y-1 overflow-y-auto px-3">
-          <Nav items={main} />
-          <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-400">חיוב ושירות</div>
-          <Nav items={billing} />
-          <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-400">סקרי אבטחה</div>
-          <Nav items={security} />
-          <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-400">ניהול</div>
-          <Nav items={admin} />
+          <SideNav />
         </nav>
         <div className="m-3 rounded-2xl bg-gradient-to-br from-indigo-50 to-teal-50 p-4 ring-1 ring-white">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Sparkles className="h-4 w-4 text-indigo-500" /> צריכים עזרה?</div>
@@ -113,7 +154,6 @@ export default function Layout() {
             <input className="input rounded-xl border-white/70 bg-white/80 pr-9" placeholder="חיפוש פרויקט, ריפו או שירות…" value={q} onChange={e => setQ(e.target.value)} aria-label="חיפוש" />
           </form>
           <div className="flex items-center gap-2">
-            {selector}
             {viewer && <span className="chip hidden bg-white/80 text-slate-600 ring-1 ring-white md:inline-flex"><Eye className="h-3.5 w-3.5" /> צפייה בלבד</span>}
             <NavLink to="/alerts" className="relative grid h-10 w-10 place-items-center rounded-xl bg-white/80 text-slate-600 ring-1 ring-white" aria-label="התראות">
               <Bell className="h-4 w-4" />
@@ -123,8 +163,9 @@ export default function Layout() {
             <button onClick={logout} className="text-sm text-slate-600 md:hidden">יציאה</button>
           </div>
         </header>
+        <AreaSwitcher />
         <nav className="flex gap-1 overflow-x-auto px-2 py-1 md:hidden">
-          {[...main, ...billing, ...security, ...admin].map(({ to, label, end }) => (
+          {allItems.map(({ to, label, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => `whitespace-nowrap rounded-lg px-2 py-1 text-xs ${isActive ? 'bg-white font-semibold text-indigo-700 shadow-sm' : 'text-slate-600'}`}>{label}</NavLink>
           ))}
         </nav>

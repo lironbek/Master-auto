@@ -12,6 +12,7 @@ import ChangePassword from './pages/ChangePassword'
 // Control center
 import Overview from './pages/cc/Overview'
 import Office from './pages/office/Office'
+import Money from './pages/Money'
 import CcProjects from './pages/cc/Projects'
 import CcProject from './pages/cc/Project'
 import Sessions from './pages/cc/Sessions'
@@ -72,6 +73,7 @@ function App() {
       <Route element={<Protected />}>
         <Route index element={<Overview />} />
         <Route path="office" element={<Office />} />
+        <Route path="money" element={<Money />} />
         <Route path="projects" element={<CcProjects />} />
         <Route path="projects/:id" element={<CcProject />} />
         <Route path="sessions" element={<Sessions />} />
