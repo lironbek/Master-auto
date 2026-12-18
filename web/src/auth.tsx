@@ -5,6 +5,7 @@ interface AuthState {
   me: Me | null
   loading: boolean
   login: (email: string, password: string) => Promise<void>
+  phoneLogin: (phone: string, code: string) => Promise<void>
   register: (organization_name: string, email: string, password: string, display_name: string) => Promise<void>
   logout: () => Promise<void>
 }
@@ -30,6 +31,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe({ organization: r.organization, user: r.user })
   }, [])
 
+  const phoneLogin = useCallback(async (phone: string, code: string) => {
+    const r = await api.post<Me & { token: string }>('/auth/phone/verify', { phone, code })
+    setToken(r.token)
+    setMe({ organization: r.organization, user: r.user })
+  }, [])
+
   const register = useCallback(async (organization_name: string, email: string, password: string, display_name: string) => {
     const r = await api.post<Me & { token: string }>('/auth/register-org', { organization_name, email, password, display_name })
     setToken(r.token)
@@ -42,7 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(null)
   }, [])
 
-  return <Ctx.Provider value={{ me, loading, login, register, logout }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ me, loading, login, phoneLogin, register, logout }}>{children}</Ctx.Provider>
 }
 
 export function useAuth() { return useContext(Ctx) }

@@ -202,7 +202,8 @@ def reset_password(body: ResetPassword, request: Request):
         raise _too_many()
     store = get_store()
     row = store.find_one("password_reset_tokens", token_hash=_token_hash(body.token.strip()))
-    if not row or row.get("used_at"):
+    # WhatsApp login codes share this table (id prefix otp_); they never reset a password.
+    if not row or row.get("used_at") or str(row.get("id", "")).startswith("otp_"):
         raise HTTPException(status_code=400, detail=INVALID_TOKEN_MESSAGE)
     exp = _parse_dt(row.get("expires_at"))
     if exp is None or exp < _now():

@@ -142,7 +142,7 @@ export default function Layout() {
         <div className="border-t border-white/70 p-4 text-xs">
           <div className="font-medium text-slate-800">{name}</div>
           <div className="text-slate-500">{t(role, me?.user.role)} · {me?.organization.name}</div>
-          <NavLink to="/account/password" className="mt-3 flex items-center gap-2 text-slate-600 hover:text-indigo-700"><KeyRound className="h-4 w-4" /> החלפת סיסמה</NavLink>
+          <NavLink to="/account/password" className="mt-3 flex items-center gap-2 text-slate-600 hover:text-indigo-700"><KeyRound className="h-4 w-4" /> סיסמה וכניסה בוואטסאפ</NavLink>
           <button onClick={logout} className="mt-2 flex items-center gap-2 text-slate-600 hover:text-rose-700"><LogOut className="h-4 w-4" /> יציאה</button>
         </div>
       </aside>

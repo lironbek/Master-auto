@@ -83,7 +83,9 @@ class SupabaseStore:
     def find_one(self, table: str, **filters: Any) -> Optional[Row]:
         if table not in GLOBAL_LOOKUP_TABLES:
             raise ValueError(f"find_one not permitted on {table}")
-        params = {k: f"eq.{v}" for k, v in filters.items()}
+        typed = _split(table, {k: None for k in filters})
+        # Keys that are not typed columns live in the data jsonb (e.g. users.phone).
+        params = {(k if k in typed and k != "data" else f"data->>{k}"): f"eq.{v}" for k, v in filters.items()}
         params["limit"] = "1"
         rows = self._req("GET", table, params=params)
         return _merge(rows[0]) if rows else None

@@ -20,6 +20,7 @@ from pt_agent.api.app import _auto_migrate, _migration_state
 from pt_agent.api.app import app as pt_app
 from pt_agent.api.auth import router as auth_router
 from pt_agent.api.password_reset import router as password_reset_router
+from pt_agent.api.phone_login import router as phone_login_router
 from pt_agent.storage import backend_name
 from pt_agent.storage.reqcache import request_cache
 
@@ -48,6 +49,7 @@ async def _per_request_read_cache(request, call_next):
 
 app.include_router(auth_router)
 app.include_router(password_reset_router)
+app.include_router(phone_login_router)
 app.include_router(cc_router)
 app.include_router(billing_router)
 app.include_router(office_router)
