@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import './index.css'
 import { AuthProvider, useAuth } from './auth'
 import { WorkspaceProvider } from './workspace'
@@ -9,6 +9,7 @@ import { Spinner } from './components/ui'
 import Login from './pages/Login'
 import { ForgotPassword, ResetPassword } from './pages/PasswordReset'
 import ChangePassword from './pages/ChangePassword'
+import AgentChat from './pages/AgentChat'
 // Control center
 import Overview from './pages/cc/Overview'
 import Office from './pages/office/Office'
@@ -56,11 +57,44 @@ import PtReports from './pages/pt/Reports'
 import PtAudit from './pages/pt/Audit'
 import UsersPage from './pages/pt/Users'
 
+function agentHome(me: NonNullable<ReturnType<typeof useAuth>['me']>): string {
+  const slug = me.user.allowed_agent_slug || 'telm'
+  return `/agent-chat/${slug}`
+}
+
 function Protected() {
   const { me, loading } = useAuth()
   if (loading) return <Spinner />
   if (!me) return <Navigate to="/login" replace />
+  // Agent-only seats never see the full Master-auto chrome.
+  if (me.user.role === 'agent_only') {
+    return <Navigate to={agentHome(me)} replace />
+  }
   return <WorkspaceProvider><Layout /></WorkspaceProvider>
+}
+
+/** Top-level agent chat: minimal shell for agent_only, full layout for everyone else. */
+function AgentChatEntry() {
+  const { me, loading } = useAuth()
+  const { agentSlug } = useParams()
+  if (loading) return <Spinner />
+  if (!me) return <Navigate to="/login" replace />
+
+  if (me.user.role === 'agent_only') {
+    const allowed = (me.user.allowed_agent_slug || '').toLowerCase()
+    if (allowed && agentSlug && agentSlug.toLowerCase() !== allowed) {
+      return <Navigate to={`/agent-chat/${allowed}`} replace />
+    }
+    return <AgentChat minimal />
+  }
+
+  return (
+    <WorkspaceProvider>
+      <Layout>
+        <AgentChat />
+      </Layout>
+    </WorkspaceProvider>
+  )
 }
 
 function App() {
@@ -70,6 +104,7 @@ function App() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/u/:token" element={<ExternalUpdate />} />
+      <Route path="/agent-chat/:agentSlug" element={<AgentChatEntry />} />
       <Route element={<Protected />}>
         <Route index element={<Overview />} />
         <Route path="office" element={<Office />} />

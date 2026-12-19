@@ -27,7 +27,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["pt_agent*", "cc*"]
+include = ["pt_agent*", "cc*", "billing*", "office*", "agent_chat*"]
 
 [tool.setuptools.package-data]
 "pt_agent.db" = ["migrations/*.sql"]

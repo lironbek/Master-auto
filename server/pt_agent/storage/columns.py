@@ -103,6 +103,13 @@ TYPED: dict[str, set[str]] = {
     "office_agents": {"id", "organization_id", "workspace_id", "floor_id", "slug", "name", "is_manager", "status", "updated_at", "created_at"},
     "office_events": {"id", "organization_id", "workspace_id", "agent_id", "status", "at", "created_at"},
     "office_docs": {"id", "organization_id", "workspace_id", "agent_id", "kind", "title", "created_at"},
+    # --- External agent chat bridge (migration 0012) ---
+    "agent_chat_conversations": {
+        "id", "organization_id", "agent_slug", "user_id", "title", "created_at", "updated_at",
+    },
+    "agent_chat_messages": {
+        "id", "organization_id", "conversation_id", "role", "content", "delivery_status", "created_at",
+    },
 }
 
 # Tables that have no `data` column.
@@ -114,7 +121,8 @@ GLOBAL_LOOKUP_TABLES = {"users", "sessions", "organizations", "password_reset_to
 
 # Timestamp column used for ordering.
 ORDER_COLUMN = {"audit_events": "at", "evidence_access_log": "at", "activity_events": "occurred_at", "usage_entries": "occurred_at",
-                "bl_tickets": "opened_at", "bl_time_entries": "entry_date", "bl_expenses": "expense_date", "office_events": "at"}
+                "bl_tickets": "opened_at", "bl_time_entries": "entry_date", "bl_expenses": "expense_date", "office_events": "at",
+                "agent_chat_conversations": "updated_at", "agent_chat_messages": "created_at"}
 
 # Only these tables may be addressed by the generic store API.
 ALLOWED_TABLES = set(TYPED)

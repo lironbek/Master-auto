@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from ..models import Role
 from ..storage import get_store
-from .auth import Principal, _issue_session, _token_hash, current_principal, verify_password
+from .auth import Principal, _issue_session, _token_hash, _user_public, current_principal, verify_password
 from .password_reset import _audit, _client_ip, _now, _parse_dt, _rate_limited, _too_many
 
 log = logging.getLogger(__name__)
@@ -186,8 +186,7 @@ def phone_verify(body: PhoneVerify, request: Request):
     org = get_store().find_one("organizations", id=org_id) or {}
     out = _issue_session(org_id, user["id"])
     out.update({"organization": {"id": org_id, "name": org.get("name", "")},
-                "user": {"id": user["id"], "email": user["email"],
-                         "display_name": user.get("display_name", ""), "role": role}})
+                "user": _user_public(user, role)})
     _audit(org_id, user["email"], "auth.phone_otp.verify", "ok")
     return out
 

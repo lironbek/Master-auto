@@ -94,7 +94,12 @@ class EvidenceKind(str, Enum):
 
 
 class Role(str, Enum):
-    """PRD section 3 — roles."""
+    """PRD section 3 — roles.
+
+    ``agent_only`` is a restricted seat: the user may reach only the assigned
+    external chat agent (see ``allowed_agent_slug`` on the user record) and the
+    auth self-service endpoints. Everything else returns HTTP 403.
+    """
 
     ORG_ADMIN = "org_admin"
     SURVEY_MANAGER = "survey_manager"
@@ -103,3 +108,4 @@ class Role(str, Enum):
     EXECUTIVE = "executive"
     AUDITOR = "auditor"
     CLIENT = "client"
+    AGENT_ONLY = "agent_only"

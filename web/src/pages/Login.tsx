@@ -23,7 +23,12 @@ export default function Login() {
 
   useEffect(() => { api.get<{ available: boolean }>('/auth/phone/available').then(r => setPhoneOk(r.available)).catch(() => setPhoneOk(false)) }, [])
 
-  if (me) return <Navigate to="/" replace />
+  if (me) {
+    if (me.user.role === 'agent_only') {
+      return <Navigate to={`/agent-chat/${me.user.allowed_agent_slug || 'telm'}`} replace />
+    }
+    return <Navigate to="/" replace />
+  }
 
   async function sendCode(e?: FormEvent) {
     e?.preventDefault()

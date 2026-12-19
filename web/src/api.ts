@@ -74,8 +74,11 @@ export async function download(path: string, filename: string): Promise<void> {
 }
 
 // --- types (subset of the backend models) ---------------------------------
-export type Role = 'org_admin' | 'survey_manager' | 'pt_tester' | 'developer' | 'executive' | 'auditor' | 'client'
-export interface Me { organization: { id: string; name: string }; user: { id: string; email: string; display_name: string; role: Role } }
+export type Role = 'org_admin' | 'survey_manager' | 'pt_tester' | 'developer' | 'executive' | 'auditor' | 'client' | 'agent_only'
+export interface Me {
+  organization: { id: string; name: string }
+  user: { id: string; email: string; display_name: string; role: Role; allowed_agent_slug?: string | null }
+}
 export interface Project { id: string; name: string; description: string; created_at: string }
 export interface Authorization { id: string; project_id: string; approver_name: string; approver_authority: string; valid_from: string; valid_until: string; control_verified: boolean; document_reference: string }
 export interface TargetSpec { scheme: string; host: string; ports: number[]; allowed_paths: string[] }

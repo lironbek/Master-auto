@@ -65,10 +65,38 @@ class Principal:
     email: str
     display_name: str
     role: Role
+    allowed_agent_slug: Optional[str] = None
 
     @property
     def actor(self) -> str:
         return self.email or self.user_id
+
+    @property
+    def is_agent_only(self) -> bool:
+        return self.role is Role.AGENT_ONLY
+
+
+def _user_public(user: dict, role: Role | str, *, allowed_agent_slug: Optional[str] = None) -> dict:
+    slug = allowed_agent_slug
+    if slug is None:
+        slug = user.get("allowed_agent_slug") or None
+    role_val = role.value if isinstance(role, Role) else role
+    out = {
+        "id": user["id"],
+        "email": user["email"],
+        "display_name": user.get("display_name", ""),
+        "role": role_val,
+    }
+    if role_val == Role.AGENT_ONLY.value or slug:
+        out["allowed_agent_slug"] = slug
+    return out
+
+
+def _normalize_agent_slug(slug: Optional[str]) -> Optional[str]:
+    if slug is None:
+        return None
+    s = str(slug).strip().lower()
+    return s or None
 
 
 def _header_auth_enabled() -> bool:
@@ -104,7 +132,14 @@ def current_principal(
             raise HTTPException(status_code=401, detail="unknown user")
         mem = store.list("memberships", organization_id=sess["organization_id"], user_id=user["id"])
         role = Role(mem[0]["role"]) if mem else Role.DEVELOPER
-        return Principal(sess["organization_id"], user["id"], user["email"], user.get("display_name", ""), role)
+        return Principal(
+            sess["organization_id"],
+            user["id"],
+            user["email"],
+            user.get("display_name", ""),
+            role,
+            _normalize_agent_slug(user.get("allowed_agent_slug")),
+        )
 
     if x_org_id and _header_auth_enabled():
         return Principal(x_org_id, "header", "header@local", "header auth", Role.ORG_ADMIN)
@@ -152,6 +187,13 @@ class CreateUser(_HasEmail):
     password: str = Field(min_length=8, max_length=200)
     display_name: str = ""
     role: Role = Role.PT_TESTER
+    allowed_agent_slug: Optional[str] = None
+
+
+class UpdateUser(BaseModel):
+    display_name: Optional[str] = Field(default=None, max_length=120)
+    role: Optional[Role] = None
+    allowed_agent_slug: Optional[str] = None
 
 
 def _issue_session(org_id: str, user_id: str) -> dict:
@@ -189,8 +231,8 @@ def register_org(body: RegisterOrg):
     ).model_dump(mode="json"))
     out = _issue_session(org.id, user.id)
     out.update({"organization": {"id": org.id, "name": org.name},
-                "user": {"id": user.id, "email": user.email, "display_name": user.display_name,
-                         "role": Role.ORG_ADMIN.value}})
+                "user": _user_public({"id": user.id, "email": user.email,
+                                     "display_name": user.display_name}, Role.ORG_ADMIN)})
     return out
 
 
@@ -205,17 +247,19 @@ def login(body: Login):
     org = store.find_one("organizations", id=user["organization_id"]) or {}
     out = _issue_session(user["organization_id"], user["id"])
     out.update({"organization": {"id": user["organization_id"], "name": org.get("name", "")},
-                "user": {"id": user["id"], "email": user["email"],
-                         "display_name": user.get("display_name", ""), "role": role}})
+                "user": _user_public(user, role)})
     return out
 
 
 @router.get("/me")
 def me(p: Principal = Depends(current_principal)):
     org = get_store().find_one("organizations", id=p.organization_id) or {}
+    user = get_store().get("users", p.user_id, organization_id=p.organization_id) or {
+        "id": p.user_id, "email": p.email, "display_name": p.display_name,
+        "allowed_agent_slug": p.allowed_agent_slug,
+    }
     return {"organization": {"id": p.organization_id, "name": org.get("name", "")},
-            "user": {"id": p.user_id, "email": p.email, "display_name": p.display_name,
-                     "role": p.role.value}}
+            "user": _user_public(user, p.role, allowed_agent_slug=p.allowed_agent_slug)}
 
 
 @router.post("/logout")
@@ -229,19 +273,73 @@ def logout(authorization: Optional[str] = Header(default=None), p: Principal = D
     return {"ok": True}
 
 
+def _validate_agent_only(role: Role, slug: Optional[str]) -> Optional[str]:
+    """Require a known agent slug when creating/updating an agent_only user."""
+    normalized = _normalize_agent_slug(slug)
+    if role is Role.AGENT_ONLY:
+        if not normalized:
+            raise HTTPException(status_code=422, detail="allowed_agent_slug is required for agent_only users")
+        from agent_chat.agents import get_agent
+
+        if get_agent(normalized) is None:
+            raise HTTPException(status_code=422, detail=f"unknown agent slug: {normalized}")
+        return normalized
+    return normalized
+
+
 @router.post("/users")
 def create_user(body: CreateUser, p: Principal = Depends(require_role(Role.ORG_ADMIN))):
     store = get_store()
     if store.find_one("users", email=body.email.lower()):
         raise HTTPException(status_code=409, detail="email already registered")
-    user = User(organization_id=p.organization_id, email=body.email.lower(), display_name=body.display_name)
+    slug = _validate_agent_only(body.role, body.allowed_agent_slug)
+    user = User(
+        organization_id=p.organization_id,
+        email=body.email.lower(),
+        display_name=body.display_name,
+        allowed_agent_slug=slug if body.role is Role.AGENT_ONLY else None,
+    )
     row = user.model_dump(mode="json")
     row["password_hash"] = hash_password(body.password)
+    if body.role is not Role.AGENT_ONLY:
+        row.pop("allowed_agent_slug", None)
     store.insert("users", row)
     store.insert("memberships", Membership(
         organization_id=p.organization_id, user_id=user.id, role=body.role
     ).model_dump(mode="json"))
-    return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": body.role.value}
+    return _user_public(row, body.role)
+
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: str, body: UpdateUser, p: Principal = Depends(require_role(Role.ORG_ADMIN))):
+    store = get_store()
+    user = store.get("users", user_id, organization_id=p.organization_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="user not found")
+    mems = store.list("memberships", organization_id=p.organization_id, user_id=user_id)
+    if not mems:
+        raise HTTPException(status_code=404, detail="membership not found")
+    mem = mems[0]
+    current_role = Role(mem["role"])
+    new_role = body.role if body.role is not None else current_role
+    slug_in = body.allowed_agent_slug if body.allowed_agent_slug is not None else user.get("allowed_agent_slug")
+    slug = _validate_agent_only(new_role, slug_in)
+
+    patch: dict = {}
+    if body.display_name is not None:
+        patch["display_name"] = body.display_name.strip()
+    if new_role is Role.AGENT_ONLY:
+        patch["allowed_agent_slug"] = slug
+    elif body.role is not None or body.allowed_agent_slug is not None:
+        # Leaving agent_only (or clearing) drops the restriction.
+        patch["allowed_agent_slug"] = None
+
+    if patch:
+        user = store.update("users", user_id, organization_id=p.organization_id, patch=patch) or {**user, **patch}
+    if body.role is not None and body.role != current_role:
+        store.update("memberships", mem["id"], organization_id=p.organization_id, patch={"role": body.role.value})
+        current_role = body.role
+    return _user_public(user, current_role)
 
 
 @router.get("/users")
@@ -249,5 +347,7 @@ def list_users(p: Principal = Depends(current_principal)):
     store = get_store()
     users = store.list("users", organization_id=p.organization_id)
     mems = {m["user_id"]: m["role"] for m in store.list("memberships", organization_id=p.organization_id)}
-    return [{"id": u["id"], "email": u["email"], "display_name": u.get("display_name", ""),
-             "role": mems.get(u["id"], "")} for u in users]
+    return [
+        _user_public(u, mems.get(u["id"], ""))
+        for u in users
+    ]
