@@ -61,9 +61,11 @@ node e2e/flow.spec.cjs http://localhost:5173 target.test:8081 e2e/shots   # זר
 | `ANTHROPIC_API_KEY` | אופציונלי. מפתח סביבה לסוכנים כשאין מפתח מרחב |
 | `PT_ALLOW_SELF_REGISTER` | `0` נועל פתיחת ארגון חדש מהאתר |
 | `PT_AUTO_MIGRATE` | `1` (ברירת מחדל) מריץ מיגרציות בעלייה |
+| `TELM_AGENT_WEBHOOK_URL` / `TELM_AGENT_WEBHOOK_SECRET` | גשר צ׳אט לסוכן תלם (Grok Bot) |
+| `AGENT_CHAT_CALLBACK_SECRET` | אופציונלי. סוד ל־`POST /agent-chat/reply` |
 
-המיגרציות ב-`server/pt_agent/db/migrations/` (0001 PT, 0002 אימות, 0003 מרכז הבקרה)
-רצות אוטומטית בעלייה הראשונה מול Postgres.
+המיגרציות ב-`server/pt_agent/db/migrations/` (כולל 0012 Agent Chat)
+רצות אוטומטית בעלייה הראשונה מול Postgres (`PT_AUTO_MIGRATE`). פירוט נוסף ב־`docs/DEPLOYMENT.md`.
 
 ## פריסה
 

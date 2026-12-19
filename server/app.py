@@ -13,6 +13,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from agent_chat.guard import AgentOnlyAccessMiddleware
+from agent_chat.routes import router as agent_chat_router
 from billing.routes import router as billing_router
 from cc.routes import router as cc_router
 from office.routes import router as office_router
@@ -31,12 +33,14 @@ async def _lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Control Center", version="0.3.0", lifespan=_lifespan)
+app = FastAPI(title="Control Center", version="0.4.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o for o in os.environ.get("PT_CORS_ORIGINS", "http://localhost:5173").split(",") if o],
     allow_methods=["*"], allow_headers=["*"],
 )
+# Agent-only seats are locked to auth self-service + their assigned agent chat.
+app.add_middleware(AgentOnlyAccessMiddleware)
 
 
 @app.middleware("http")
@@ -53,13 +57,15 @@ app.include_router(phone_login_router)
 app.include_router(cc_router)
 app.include_router(billing_router)
 app.include_router(office_router)
+app.include_router(agent_chat_router)
 app.mount("/pt", pt_app)
 
 
 @app.get("/healthz")
 def healthz():
     out = {"status": "ok", "storage": backend_name(), "version": app.version,
-           "modules": ["auth", "cc", "billing", "pt"], "secrets": bool(os.environ.get("CC_SECRET_KEY"))}
+           "modules": ["auth", "cc", "billing", "office", "agent-chat", "pt"],
+           "secrets": bool(os.environ.get("CC_SECRET_KEY"))}
     if backend_name() == "postgres":
         out["migrations"] = _migration_state
         if _migration_state["error"]:

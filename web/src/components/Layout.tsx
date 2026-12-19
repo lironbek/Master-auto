@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Building2, ChevronDown, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
+import { Activity, BarChart3, Bell, BookOpen, Bot, Boxes, Building2, ChevronDown, Clock, ClipboardList, Coins, Eye, FolderKanban, Inbox, KeyRound, LayoutDashboard, Layers, Link2, LogOut, MessageCircle, Package, Receipt, Search, Settings, Shield, ShieldCheck, Sparkles, UserCog, Users, Vault, Wallet, Wrench } from 'lucide-react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { role, t } from '../i18n'
@@ -35,6 +35,7 @@ const groups: Group[] = [
   ] },
   { title: 'המשרד וסוכנים', items: [
     { to: '/office', label: 'המשרד', icon: Building2, tint: 'bg-orange-100 text-orange-600' },
+    { to: '/agent-chat/telm', label: 'תלם (צ׳אט)', icon: MessageCircle, tint: 'bg-teal-100 text-teal-700' },
     { to: '/agents', label: 'סוכנים ובוטים', icon: Bot, tint: 'bg-cyan-100 text-cyan-700' },
   ] },
   { title: 'עוד', more: true, items: [
@@ -111,7 +112,7 @@ function initials(name: string): string {
   return name.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(s => s[0]?.toUpperCase() ?? '').join('') || '?'
 }
 
-export default function Layout() {
+export default function Layout({ children }: { children?: ReactNode } = {}) {
   const { me, logout } = useAuth()
   const { current } = useWorkspace()
   const nav = useNavigate()
@@ -169,7 +170,7 @@ export default function Layout() {
             <NavLink key={to} to={to} end={end} className={({ isActive }) => `whitespace-nowrap rounded-lg px-2 py-1 text-xs ${isActive ? 'bg-white font-semibold text-indigo-700 shadow-sm' : 'text-slate-600'}`}>{label}</NavLink>
           ))}
         </nav>
-        <div className="mx-auto max-w-7xl p-4 md:p-6"><Outlet /></div>
+        <div className="mx-auto max-w-7xl p-4 md:p-6">{children ?? <Outlet />}</div>
       </main>
     </div>
   )

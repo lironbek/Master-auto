@@ -24,6 +24,24 @@ Vercel Authentication כבוי בשני הפרויקטים: האפליקציה �
 | `RESEND_API_KEY`, `CC_ALERT_EMAIL_TO`, `CC_ALERT_EMAIL_FROM` | אופציונלי | התראות באימייל דרך Resend |
 | `CC_PUBLIC_URL` | אופציונלי | קישור חזרה למערכת בתוך ההתראות |
 
+### Agent Chat Bridge (Grok Bot) — תלם וסוכנים חיצוניים
+
+מיגרציה `0012_agent_chat.sql` יוצרת את `agent_chat_conversations` ו־`agent_chat_messages`
+ומוחלת אוטומטית ב־cold start (`PT_AUTO_MIGRATE`, ברירת מחדל פעיל).
+
+| משתנה | חובה? | תיאור |
+|---|---|---|
+| `TELM_AGENT_WEBHOOK_URL` | לצ׳אט עם תלם | כתובת ה־webhook של סוכן Grok Bot (תלם) |
+| `TELM_AGENT_WEBHOOK_SECRET` | לצ׳אט עם תלם | Bearer שנשלח ל־webhook ב־`Authorization` |
+| `AGENT_CHAT_CALLBACK_SECRET` | אופציונלי | סוד ייעודי ל־`POST /agent-chat/reply`; אם חסר, מתקבל גם ה־webhook secret של הסוכן |
+| `AGENT_CHAT_PUBLIC_API_URL` | אופציונלי | בסיס API מוחלט ל־`reply_callback_url` ב־payload; ברירת מחדל = `request.base_url` |
+
+תבנית להוספת סוכן נוסף: לרשום אותו ב־`server/agent_chat/agents.py` (`KNOWN_AGENTS`)
+ולהגדיר `{SLUG_UPPER}_AGENT_WEBHOOK_URL` + `{SLUG_UPPER}_AGENT_WEBHOOK_SECRET`.
+
+יצירת משתמש «גישה לסוכן בלבד»: מסך משתמשים → תפקיד «גישה לסוכן בלבד» → בחירת סוכן (telm)
+→ אחרי התחברות המשתמש מועבר ל־`/agent-chat/telm` בלי ניווט ליתר המערכת.
+
 
 ### איפוס סיסמה ("שכחתי סיסמה")
 

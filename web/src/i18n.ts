@@ -21,6 +21,12 @@ export const findingTransitions: Record<string, string[]> = {
 export const mode: Record<string, string> = { passive: 'סקירה פסיבית', active: 'אקטיבי מבוקר', authenticated: 'עם הזדהות', red_team: 'תרחיש צוות אדום' }
 export const role: Record<string, string> = {
   org_admin: 'מנהל ארגון', survey_manager: 'מנהל סקר', pt_tester: 'בודק PT', developer: 'מפתח', executive: 'הנהלה', auditor: 'מבקר', client: 'לקוח',
+  agent_only: 'גישה לסוכן בלבד',
+}
+
+/** Known external chat agents (slug → Hebrew display name). */
+export const chatAgents: Record<string, string> = {
+  telm: 'תלם',
 }
 export const decision: Record<string, string> = {
   allow: 'אושר', block: 'נחסם', require_approval: 'דורש אישור', halt: 'עצירה', ok: 'תקין', error: 'שגיאה', ignored_injection: 'הזרקה זוהתה והתעלמנו', blocked: 'נחסם',

@@ -53,6 +53,9 @@ class User(OrgScoped):
     id: str = Field(default_factory=lambda: _new_id("usr"))
     email: str
     display_name: str = ""
+    # For role=agent_only: the single external agent slug this user may chat with.
+    # Stored in users.data (jsonb); no typed column needed.
+    allowed_agent_slug: Optional[str] = None
 
 
 class Membership(OrgScoped):
