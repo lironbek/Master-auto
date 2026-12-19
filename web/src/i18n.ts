@@ -102,3 +102,7 @@ export function usd(n: number | string | undefined | null): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(isNaN(v) ? 0 : v)
 }
 export function qty(n: number | undefined | null): string { return new Intl.NumberFormat('he-IL').format(n ?? 0) }
+
+/** Liron's own split of his projects (stored on the project, separate from the workspace). */
+export const projectCategory: Record<string, string> = { comax: 'קומקס', private: 'פרטי', business: 'עסקי', corewise: 'Corewise' }
+export const categoryTone: Record<string, string> = { comax: 'bg-sky-100 text-sky-800', private: 'bg-emerald-100 text-emerald-800', business: 'bg-violet-100 text-violet-800', corewise: 'bg-amber-100 text-amber-800' }

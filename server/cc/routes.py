@@ -207,6 +207,26 @@ def overview(workspace_id: Optional[str] = None, p: Principal = Depends(current_
         if prov:
             project_providers.setdefault(pa["project_id"], set()).add(prov)
 
+    month = now().strftime("%Y-%m")
+    month_cost: dict[str, float] = {}
+    for c in list_in_workspaces(p, "cost_entries", workspace_id):
+        if c.get("project_id") and _month(c) == month:
+            month_cost[c["project_id"]] = month_cost.get(c["project_id"], 0.0) + float(c.get("amount") or 0)
+
+    def last_touch(pev: list, last_sess: Optional[Row]) -> dict:
+        """When someone last worked on the project, and how: the newest event
+        (deploy, commit, run ...) or work session."""
+        cands = []
+        if pev:
+            e = pev[0]
+            cands.append((str(e.get("occurred_at") or ""), {"at": e.get("occurred_at"), "kind": e.get("kind", ""),
+                                                             "provider": asset_provider.get(e.get("asset_id") or "", ""), "title": e.get("title", "")}))
+        if last_sess:
+            at = last_sess.get("last_activity_at") or last_sess.get("started_at")
+            cands.append((str(at or ""), {"at": at, "kind": "session", "provider": last_sess.get("tool", ""), "title": last_sess.get("title", "")}))
+        cands = [c for c in cands if c[0]]
+        return max(cands, key=lambda c: c[0])[1] if cands else {"at": None}
+
     def project_state(pr: Row) -> dict:
         pev = [e for e in events if e.get("project_id") == pr["id"]]
         last_prod = _latest_production(pev)
@@ -216,7 +236,9 @@ def overview(workspace_id: Optional[str] = None, p: Principal = Depends(current_
         return {**pr, "tone": tone, "last_failure": prod_fail or next((e for e in pev if e["result"] == "failure"), None),
                 "last_session": last_sess, "asset_count": link_count.get(pr["id"], 0),
                 "providers": sorted(project_providers.get(pr["id"], ())),
-                "last_activity_at": pev[0]["occurred_at"] if pev else None}
+                "last_activity_at": pev[0]["occurred_at"] if pev else None,
+                "last_touch": last_touch(pev, last_sess),
+                "cost_month_usd": round(month_cost.get(pr["id"], 0.0), 2)}
 
     return {
         "projects": [project_state(x) for x in projects],
@@ -305,9 +327,15 @@ class ProjectIn(BaseModel):
     environment: str = "unclassified"
     budget_usd: float = Field(default=0, ge=0, allow_inf_nan=False)
     client_id: Optional[str] = None
+    category: str = ""
+
+
+# Liron's own split of his projects; separate from the workspace (where a project is filed).
+PROJECT_CATEGORIES = ("comax", "private", "business", "corewise")
 
 
 class ProjectPatch(BaseModel):
+    category: Optional[str] = None           # one of PROJECT_CATEGORIES, "" clears it
     name: Optional[str] = None
     description: Optional[str] = None
     owner: Optional[str] = None
@@ -336,6 +364,8 @@ def list_projects(workspace_id: Optional[str] = None, p: Principal = Depends(cur
 @router.post("/projects")
 def create_project(body: ProjectIn, p: Principal = Depends(current_principal)):
     require_workspace(p, body.workspace_id, WS_EDITOR)
+    if body.category and body.category not in PROJECT_CATEGORIES:
+        raise HTTPException(status_code=422, detail="category must be comax|private|business|corewise")
     _check_client(p, body.client_id, body.workspace_id)
     row = {"id": new_id("prj"), "organization_id": p.organization_id, "created_at": iso(), "status": "active", **body.model_dump()}
     _store().insert("cc_projects", row)
@@ -426,6 +456,8 @@ def patch_project(project_id: str, body: ProjectPatch, p: Principal = Depends(cu
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     if "status" in patch and patch["status"] not in ("active", "archived"):
         raise HTTPException(status_code=422, detail="status must be active|archived")
+    if patch.get("category") and patch["category"] not in PROJECT_CATEGORIES:
+        raise HTTPException(status_code=422, detail="category must be comax|private|business|corewise")
     if patch.get("client_id"):
         _check_client(p, patch["client_id"], pr["workspace_id"])
     if "default_key_id" in patch and patch["default_key_id"]:

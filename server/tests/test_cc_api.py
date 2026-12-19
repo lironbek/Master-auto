@@ -229,3 +229,29 @@ def test_pt_module_mounted_and_linked(client):
     client.post(f"/cc/projects/{pr['id']}/pt", json={"pt_project_id": ptp["id"]}, headers=h)
     d = client.get(f"/cc/projects/{pr['id']}", headers=h).json()
     assert [x["id"] for x in d["pt_projects"]] == [ptp["id"]]
+
+
+def test_project_category_last_touch_cost_and_unlink(client):
+    h = _login(client)
+    ws = _workspace(client, h)
+    pr = client.post("/cc/projects", json={"workspace_id": ws["id"], "name": "שילוט", "category": "comax"}, headers=h).json()
+    assert pr["category"] == "comax"
+    assert client.post("/cc/projects", json={"workspace_id": ws["id"], "name": "x", "category": "nope"}, headers=h).status_code == 422
+    assert client.patch(f"/cc/projects/{pr['id']}", json={"category": "corewise"}, headers=h).json()["category"] == "corewise"
+    assert client.patch(f"/cc/projects/{pr['id']}", json={"category": "bad"}, headers=h).status_code == 422
+
+    con = client.post("/cc/connections", json={"workspace_id": ws["id"], "provider": "github", "secret": "ghp_secret_value", "config": {"repos": "acme/app"}}, headers=h).json()
+    client.post(f"/cc/connections/{con['id']}/sync", headers=h)
+    asset = next(a for a in client.get("/cc/assets", headers=h).json() if a["name"] == "acme/app")
+    assert client.post(f"/cc/projects/{pr['id']}/assets", json={"asset_id": asset["id"]}, headers=h).json()["ok"]
+    client.post("/cc/costs", json={"workspace_id": ws["id"], "project_id": pr["id"], "provider": "vercel", "kind": "actual", "amount": 12.5, "currency": "USD"}, headers=h)
+
+    row = next(x for x in client.get("/cc/overview", headers=h).json()["projects"] if x["id"] == pr["id"])
+    assert row["last_touch"]["at"] and row["last_touch"]["provider"] == "github"
+    assert row["cost_month_usd"] == 12.5
+    assert row["providers"] == ["github"]
+
+    # Unlinking only removes the link in the control center; the asset itself stays.
+    assert client.delete(f"/cc/projects/{pr['id']}/assets/{asset['id']}", headers=h).json()["ok"]
+    assert client.get(f"/cc/projects/{pr['id']}", headers=h).json()["assets"] == []
+    assert any(a["id"] == asset["id"] for a in client.get("/cc/assets", headers=h).json())

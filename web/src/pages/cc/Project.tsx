@@ -4,6 +4,8 @@ import { useWorkspace } from '../../workspace'
 import { api, type Asset, type CcClient, type CcProjectDetail, type ProjectScan } from '../../api'
 import { Card, Empty, ErrorBox, Field, Mono, Spinner, Stat, Table } from '../../components/ui'
 import { EnvPill, EventRow, ExtLink, Facts, ResultPill, TonePill } from '../../components/cc'
+import ConnectedTools from '../../components/ConnectedTools'
+import { projectCategory } from '../../i18n'
 import { assetKind, costKind, environment, fmtDate, importance, metricLabel, provider, qty, runStatusCc, sessionStatus, sessionTool, t, usageProvider, usd } from '../../i18n'
 
 type Tab = 'summary' | 'build' | 'scans' | 'assets' | 'sessions' | 'tools' | 'costs' | 'agents' | 'security'
@@ -42,7 +44,7 @@ export default function CcProject() {
     e.preventDefault()
     const fd = new FormData(e.target as HTMLFormElement)
     // default_key_id: "" clears the key (null would mean "no change" to the server)
-    try { await api.patch(`/cc/projects/${id}`, { name: fd.get('name'), description: fd.get('description'), owner: fd.get('owner'), importance: fd.get('importance'), environment: fd.get('environment'), status: fd.get('status'), budget_usd: Number(fd.get('budget_usd')), default_key_id: String(fd.get('default_key_id') ?? ''), client_id: String(fd.get('client_id') ?? '') }); setEdit(false); load() } catch (err) { setError(err) }
+    try { await api.patch(`/cc/projects/${id}`, { name: fd.get('name'), description: fd.get('description'), owner: fd.get('owner'), importance: fd.get('importance'), environment: fd.get('environment'), status: fd.get('status'), budget_usd: Number(fd.get('budget_usd')), category: String(fd.get('category') ?? ''), default_key_id: String(fd.get('default_key_id') ?? ''), client_id: String(fd.get('client_id') ?? '') }); setEdit(false); load() } catch (err) { setError(err) }
   }
   async function assign(assetId: string) { try { await api.post(`/cc/projects/${id}/assets`, { asset_id: assetId }); load() } catch (err) { setError(err) } }
   async function unassign(assetId: string) { try { await api.del(`/cc/projects/${id}/assets/${assetId}`); load() } catch (err) { setError(err) } }
@@ -99,6 +101,7 @@ export default function CcProject() {
           <form onSubmit={save} className="grid gap-3 md:grid-cols-3">
             <Field label="שם"><input className="input" name="name" defaultValue={p.name} required /></Field>
             <Field label="בעלים"><input className="input" name="owner" defaultValue={p.owner} /></Field>
+            <Field label="קטגוריה"><select className="input" name="category" defaultValue={p.category ?? ''}><option value="">ללא</option>{Object.entries(projectCategory).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             <Field label="תיאור"><input className="input" name="description" defaultValue={p.description} /></Field>
             <Field label="חשיבות"><select className="input" name="importance" defaultValue={p.importance}>{Object.entries(importance).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             <Field label="סביבה"><select className="input" name="environment" defaultValue={p.environment}>{Object.entries(environment).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
@@ -122,6 +125,7 @@ export default function CcProject() {
             <Stat label="סשנים פתוחים" value={d.sessions.filter(s => s.status === 'open').length} />
             <Stat label="ריצות סוכן" value={d.runs.length} />
           </div>
+          <ConnectedTools d={d} onUnlink={unassign} />
           <Facts items={[['בעלים', p.owner || '—'], ['לקוח', d.client ? <Link to="/usage" className="text-indigo-700">{d.client.name}</Link> : 'ללא לקוח'], ['חשיבות', t(importance, p.importance)], ['סביבה', t(environment, p.environment)], ['פריסת ייצור אחרונה', lastProd ? <span>{fmtDate(lastProd.occurred_at)} <ResultPill value={lastProd.result} /></span> : 'אין דיווח']]} />
           {d.usage_month && Object.keys(d.usage_month.totals).length > 0 && (
             <Card title="שימוש החודש (API, הודעות, OCR)" actions={<Link to="/usage" className="text-xs text-indigo-600">שימוש לפי לקוח</Link>}>
