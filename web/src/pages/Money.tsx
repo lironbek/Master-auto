@@ -6,6 +6,7 @@ import { ArrowLeft, Cloud, Receipt, TrendingDown, TrendingUp, Wallet } from 'luc
 import { api, type CcProject, type CostEntry, type Workspace } from '../api'
 import { Card, Empty, ErrorBox, Spinner } from '../components/ui'
 import { FirstWorkspace } from '../components/cc'
+import AiCosts from '../components/AiCosts'
 import { workspaceKind } from '../i18n'
 import { useWorkspace } from '../workspace'
 import { ils, periodLabel, type BlInsightRow, type BlOverview } from './billing/types'
@@ -104,6 +105,8 @@ export default function Money() {
         <Big label="רווח החודש" value={ils(revMonth - expMonth)} tone="bg-indigo-100 text-indigo-700" icon={<Wallet className="h-4 w-4" />} />
         <Big label={`ממתין לתשלום (${unpaidCount})`} value={ils(unpaid)} tone="bg-amber-100 text-amber-700" icon={<Receipt className="h-4 w-4" />} />
       </div>
+
+      <AiCosts />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card title="הכנסות מול הוצאות, חצי שנה" className="lg:col-span-2">

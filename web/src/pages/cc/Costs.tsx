@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api, type CcProject, type CostEntry, type ProviderKey } from '../../api'
 import { Card, Empty, ErrorBox, Field, Spinner, Stat, Table } from '../../components/ui'
 import { FirstWorkspace } from '../../components/cc'
+import AiCosts from '../../components/AiCosts'
 import { costKind, fmtDate, provider as providerLabels, qty, t, usd } from '../../i18n'
 import { useWorkspace } from '../../workspace'
 
@@ -42,6 +43,7 @@ export default function Costs() {
   return (
     <div className="space-y-4">
       <div><h1 className="text-xl font-bold">עלויות ושימוש</h1><p className="text-sm text-slate-500">חיובים, הקצאות וצריכת טוקנים לפי פרויקט. סכום מאוחד מציין אם הוא כולל אומדנים.</p></div>
+      <AiCosts />
       <ErrorBox error={error} />
       {data && (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
