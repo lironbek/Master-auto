@@ -796,7 +796,7 @@ def export_charges(workspace_id: str, period: Optional[str] = None, p: Principal
 # --- reports ------------------------------------------------------------------
 
 @router.get("/reports/hours")
-def report_hours(workspace_id: str, customer_id: Optional[str] = None, from_: Optional[str] = Query(default=None, alias="from"), to: Optional[str] = None,
+def report_hours(workspace_id: Optional[str] = None, customer_id: Optional[str] = None, from_: Optional[str] = Query(default=None, alias="from"), to: Optional[str] = None,
                  month: Optional[str] = None, category: Optional[str] = None, source: Optional[str] = None, q: Optional[str] = None,
                  format: str = "json", group_by: str = "category", p: Principal = Depends(current_principal)):
     """Customer time report: entries grouped by the customer's categories
@@ -804,7 +804,15 @@ def report_hours(workspace_id: str, customer_id: Optional[str] = None, from_: Op
     month. Filters: customer, period or month, category, ticket source
     (internal) and free text. Time only, no amounts and no source markers:
     this is what the customer receives."""
-    require_workspace(p, workspace_id)
+    # Without a workspace the report covers every area the caller can see (the
+    # "all" view), or the customer's own workspace when a customer is picked.
+    if workspace_id:
+        require_workspace(p, workspace_id)
+        ws_ids = [workspace_id]
+    elif customer_id:
+        ws_ids = [get_in_workspace(p, "bl_customers", customer_id)["workspace_id"]]
+    else:
+        ws_ids = visible_workspace_ids(p)
     _enum(group_by, engine.GROUPINGS, "group_by")
     if source:
         _enum(source, engine.SOURCES, "source")
@@ -816,8 +824,8 @@ def report_hours(workspace_id: str, customer_id: Optional[str] = None, from_: Op
         from_, to = ms.isoformat(), me.isoformat()
     start = engine.to_date(from_) if from_ else None
     end = engine.to_date(to) if to else None
-    rep = engine.hours_report(_store(), p.organization_id, workspace_id, customer_id=customer_id, start=start, end=end,
-                              category=category if category not in (None, "*") else None, source=source or None, q=q)
+    rep = engine.hours_report_multi(_store(), p.organization_id, ws_ids, customer_id=customer_id, start=start, end=end,
+                                    category=category if category not in (None, "*") else None, source=source or None, q=q)
     rep["groups"] = engine.group_entries(rep["entries"], group_by)
     rep["group_by"] = group_by
     customer = _store().get("bl_customers", customer_id, organization_id=p.organization_id) if customer_id else None
@@ -839,7 +847,7 @@ def report_hours(workspace_id: str, customer_id: Optional[str] = None, from_: Op
         return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f"attachment; filename=report_{from_ or ''}_{to or ''}.xlsx"})
     if format == "html":
-        settings = engine.settings_for(_store(), p.organization_id, workspace_id)
+        settings = engine.settings_for(_store(), p.organization_id, ws_ids[0]) if ws_ids else {}
         return HTMLResponse(exports.hours_html(rep, cname, from_ or "", to or "", settings.get("business") or {}, group_by=group_by, groups=rep["groups"]))
     return {**rep, "customer_name": cname}
 

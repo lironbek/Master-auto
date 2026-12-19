@@ -284,6 +284,30 @@ def month_label(ym: str) -> str:
         return ym
 
 
+def hours_report_multi(store, org: str, ws_ids: list[str], **kw) -> dict[str, Any]:
+    """hours_report over several workspaces (the "all areas" view)."""
+    if len(ws_ids) == 1:
+        return hours_report(store, org, ws_ids[0], **kw)
+    rows: list[Row] = []
+    categories: set[str] = set()
+    for ws in ws_ids:
+        r = hours_report(store, org, ws, **kw)
+        rows.extend(r["entries"])
+        categories.update(r["categories"])
+    rows.sort(key=lambda r: (r["entry_date"], r["ticket_number"] or 0))
+    total = sum(r["minutes"] for r in rows)
+    by_employee: dict[str, int] = {}
+    by_ticket: dict[str, dict] = {}
+    for r in rows:
+        by_employee[r["employee_name"] or "—"] = by_employee.get(r["employee_name"] or "—", 0) + r["minutes"]
+        bt = by_ticket.setdefault(r["ticket_id"], {"ticket_id": r["ticket_id"], "ticket_number": r["ticket_number"], "ticket_title": r["ticket_title"], "minutes": 0})
+        bt["minutes"] += r["minutes"]
+    return {"entries": rows, "total_minutes": total, "total_hours": round(total / 60, 2), "tickets": len(by_ticket),
+            "by_employee": [{"employee_name": k, "minutes": v} for k, v in sorted(by_employee.items(), key=lambda x: -x[1])],
+            "by_ticket": sorted(by_ticket.values(), key=lambda x: -x["minutes"]),
+            "categories": sorted(c for c in categories if c), "groups": group_entries(rows, "category")}
+
+
 def group_entries(rows: list[Row], group_by: str) -> list[Row]:
     """Sections for the customer-facing report: the customer's own categories
     (the ticket's department / group), tickets, or employees. Each section

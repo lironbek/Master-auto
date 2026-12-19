@@ -549,3 +549,19 @@ def test_tickets_closed_before_cutoff_survives_sync(client, monkeypatch):
     assert by["nm:364"]["status"] == "closed" and by["nm:364"]["closed_at"] and by["nm:557"]["status"] == "in_progress"
     # clearing the rule
     assert client.put(f"/billing/settings?workspace_id={ws}", json={"tickets_closed_before": ""}, headers=h).json()["tickets_closed_before"] is None
+
+
+def test_hours_report_all_areas_includes_customers_of_every_workspace(client):
+    h = _login(client)
+    ws1 = _ws(client, h)
+    ws2 = client.post("/cc/workspaces", json={"name": "עצמאי", "kind": "work"}, headers=h).json()["id"]
+    a = client.post("/billing/customers", json={"workspace_id": ws1, "name": "לקוח א"}, headers=h).json()
+    nm = client.post("/billing/customers", json={"workspace_id": ws2, "name": "נווה מיכאל"}, headers=h).json()
+    client.post("/billing/tickets", json={"workspace_id": ws1, "customer_id": a["id"], "title": "מדפסת", "opened_at": "2026-11-03T08:00:00+00:00", "initial_minutes": 30}, headers=h)
+    client.post("/billing/tickets", json={"workspace_id": ws2, "customer_id": nm["id"], "title": "רשת", "opened_at": "2026-11-04T08:00:00+00:00", "initial_minutes": 45}, headers=h)
+    rep = client.get("/billing/reports/hours?from=2026-11-01&to=2026-11-30", headers=h).json()
+    assert rep["total_minutes"] == 75 and {e["customer_name"] for e in rep["entries"]} == {"לקוח א", "נווה מיכאל"}
+    only = client.get(f"/billing/reports/hours?customer_id={nm['id']}&from=2026-11-01&to=2026-11-30", headers=h).json()
+    assert only["total_minutes"] == 45
+    assert client.get(f"/billing/reports/hours?workspace_id={ws1}&from=2026-11-01&to=2026-11-30", headers=h).json()["total_minutes"] == 30
+    assert client.get("/billing/reports/hours?from=2026-11-01&to=2026-11-30&format=html", headers=h).status_code == 200

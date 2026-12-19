@@ -18,10 +18,12 @@ export default function BlHoursReport() {
   const [f, setF] = useState({ customer_id: '', from: monthStart(), to: today(), group_by: 'category', category: '', source: '', q: '' })
   const [month, setMonth] = useState('')
   const pickMonth = (ym: string) => { setMonth(ym); if (!ym) return; const [y, m] = ym.split('-').map(Number); const last = new Date(y, m, 0).getDate(); setF(x => ({ ...x, from: `${ym}-01`, to: `${ym}-${String(last).padStart(2, '0')}` })) }
-  const ws = current?.id || workspaces[0]?.id
-  useEffect(() => { if (ws) api.get<BlCustomer[]>(`/billing/customers?workspace_id=${ws}`).then(cs => { setCustomers(cs); if (!f.customer_id && cs.length === 1) setF(x => ({ ...x, customer_id: cs[0].id })) }).catch(setError) }, [ws])
-  const query = () => `workspace_id=${ws}&from=${f.from}&to=${f.to}&group_by=${f.group_by}${f.customer_id ? `&customer_id=${f.customer_id}` : ''}${f.category ? `&category=${encodeURIComponent(f.category === '—' ? '' : f.category)}` : ''}${f.source ? `&source=${f.source}` : ''}${f.q ? `&q=${encodeURIComponent(f.q)}` : ''}`
-  useEffect(() => { if (ws) api.get<BlHoursReport>(`/billing/reports/hours?${query()}`).then(setRep).catch(setError) }, [ws, f.customer_id, f.from, f.to, f.group_by, f.category, f.source, f.q])
+  // No area picked = every area, so customers filed in another area (e.g. Neve Michael) are not hidden.
+  const ws = current?.id || ''
+  const wsQ = ws ? `workspace_id=${ws}&` : ''
+  useEffect(() => { if (workspaces.length) api.get<BlCustomer[]>(`/billing/customers${ws ? `?workspace_id=${ws}` : ''}`).then(cs => { setCustomers(cs); if (!f.customer_id && cs.length === 1) setF(x => ({ ...x, customer_id: cs[0].id })) }).catch(setError) }, [ws, workspaces.length])
+  const query = () => `${wsQ}from=${f.from}&to=${f.to}&group_by=${f.group_by}${f.customer_id ? `&customer_id=${f.customer_id}` : ''}${f.category ? `&category=${encodeURIComponent(f.category === '—' ? '' : f.category)}` : ''}${f.source ? `&source=${f.source}` : ''}${f.q ? `&q=${encodeURIComponent(f.q)}` : ''}`
+  useEffect(() => { if (workspaces.length) api.get<BlHoursReport>(`/billing/reports/hours?${query()}`).then(setRep).catch(setError) }, [workspaces.length, ws, f.customer_id, f.from, f.to, f.group_by, f.category, f.source, f.q])
   if (loading) return <Spinner />
   if (workspaces.length === 0) return <FirstWorkspace />
   const head = { category: 'קטגוריה', ticket: 'קריאה', employee: 'מטפל', customer: 'לקוח', month: 'חודש' }[f.group_by] ?? ''
