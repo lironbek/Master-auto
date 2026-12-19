@@ -336,6 +336,7 @@ PROJECT_CATEGORIES = ("comax", "private", "business", "corewise")
 
 class ProjectPatch(BaseModel):
     category: Optional[str] = None           # one of PROJECT_CATEGORIES, "" clears it
+    bl_customer_id: Optional[str] = None     # billing customer whose charges are this project's income; "" clears it
     name: Optional[str] = None
     description: Optional[str] = None
     owner: Optional[str] = None
@@ -458,6 +459,10 @@ def patch_project(project_id: str, body: ProjectPatch, p: Principal = Depends(cu
         raise HTTPException(status_code=422, detail="status must be active|archived")
     if patch.get("category") and patch["category"] not in PROJECT_CATEGORIES:
         raise HTTPException(status_code=422, detail="category must be comax|private|business|corewise")
+    if patch.get("bl_customer_id"):
+        cust = _store().get("bl_customers", patch["bl_customer_id"], organization_id=p.organization_id)
+        if not cust or cust["workspace_id"] not in visible_workspace_ids(p):
+            raise HTTPException(status_code=422, detail="billing customer not found")
     if patch.get("client_id"):
         _check_client(p, patch["client_id"], pr["workspace_id"])
     if "default_key_id" in patch and patch["default_key_id"]:
@@ -553,6 +558,28 @@ def unassign_asset(project_id: str, asset_id: str, p: Principal = Depends(curren
         store.update("project_assets", l["id"], organization_id=org, patch={"source": "removed"})
     audit(p, "cc.asset.unassign", detail=f"{asset_id} x {project_id}")
     return {"ok": True}
+
+
+# --- Profitability and attention (management dashboard) ---------------------
+
+@router.get("/profitability")
+def profitability(workspace_id: Optional[str] = None, months: int = Query(default=6, ge=1, le=24), p: Principal = Depends(current_principal)):
+    """Income (linked billing customer's charges) against costs per project, in ILS."""
+    from . import profit
+    projects = [x for x in list_in_workspaces(p, "cc_projects", workspace_id) if x.get("status", "active") == "active"]
+    return profit.compute(_store(), p.organization_id, projects, visible_workspace_ids(p), months=months)
+
+
+@router.get("/attention")
+def attention(workspace_id: Optional[str] = None, p: Principal = Depends(current_principal)):
+    """Everything that needs Liron in one list, most urgent first: production
+    failures, open alerts, broken or stale connections, overdue charges,
+    unbilled hours and long-open tickets."""
+    from . import attention as att
+    ws_ids = [workspace_id] if workspace_id else visible_workspace_ids(p)
+    if workspace_id and workspace_id not in visible_workspace_ids(p):
+        raise HTTPException(status_code=404, detail="workspace not found")
+    return att.collect(_store(), p.organization_id, ws_ids)
 
 
 # --- Connections (PRD section 4) --------------------------------------------

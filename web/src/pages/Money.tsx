@@ -7,6 +7,8 @@ import { api, type CcProject, type CostEntry, type Workspace } from '../api'
 import { Card, Empty, ErrorBox, Spinner } from '../components/ui'
 import { FirstWorkspace } from '../components/cc'
 import AiCosts from '../components/AiCosts'
+import ProfitTable from '../components/dash/ProfitTable'
+import UnbilledHours from '../components/dash/UnbilledHours'
 import { workspaceKind } from '../i18n'
 import { useWorkspace } from '../workspace'
 import { ils, periodLabel, type BlInsightRow, type BlOverview } from './billing/types'
@@ -106,6 +108,8 @@ export default function Money() {
         <Big label={`ממתין לתשלום (${unpaidCount})`} value={ils(unpaid)} tone="bg-amber-100 text-amber-700" icon={<Receipt className="h-4 w-4" />} />
       </div>
 
+      <ProfitTable />
+
       <AiCosts />
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -144,6 +148,8 @@ export default function Money() {
           </table>
         </div>
       </Card>
+
+      <UnbilledHours />
 
       <Card title="לקוחות שצריך לגבות מהם" actions={<Link to="/billing/customers" className="text-xs font-semibold text-indigo-600">כל הלקוחות <ArrowLeft className="inline h-3 w-3" /></Link>}>
         {owed.length ? <ul className="divide-y divide-slate-100 text-sm">

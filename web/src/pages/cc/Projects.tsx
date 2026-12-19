@@ -6,6 +6,8 @@ import { Card, Empty, ErrorBox, Field, Spinner, Table } from '../../components/u
 import { FirstWorkspace, TonePill } from '../../components/cc'
 import { categoryTone, environment, fmtRel, importance, projectCategory, provider as providerName, t } from '../../i18n'
 import { BrandIcon, hasBrand } from '../../components/brand'
+import { useProfitability } from '../../components/dash/ProfitTable'
+import { ils } from '../billing/types'
 import { useWorkspace } from '../../workspace'
 
 export default function CcProjects() {
@@ -17,7 +19,8 @@ export default function CcProjects() {
   const [archived, setArchived] = useState(false)
   const [note, setNote] = useState('')
   const [cat, setCat] = useState<string>('all')
-  const usd = (n?: number) => new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n ?? 0)
+  const prof = useProfitability()
+  const profitOf = (id: string) => prof?.projects.find(r => r.project_id === id)
   async function setCategory(p: CcProject, category: string) {
     try { await api.patch(`/cc/projects/${p.id}`, { category }); setError(null); load() } catch (err) { setError(err) }
   }
@@ -72,7 +75,7 @@ export default function CcProjects() {
       </div>
       <Card>
         {!items ? <Spinner /> : items.length === 0 ? <Empty>אין פרויקטים במרחב הזה.</Empty> : (
-          <Table head={['פרויקט', 'קטגוריה', 'כלים מחוברים', 'פעילות אחרונה', 'עלות החודש', 'מצב', 'מרחב']}>
+          <Table head={['פרויקט', 'קטגוריה', 'כלים מחוברים', 'פעילות אחרונה', 'רווח החודש', 'מצב', 'מרחב']}>
             {items.filter(p => (archived || p.status === 'active') && (cat === 'all' || (cat === 'none' ? !p.category : p.category === cat)))
               .sort((a, b) => String(b.last_touch?.at ?? '').localeCompare(String(a.last_touch?.at ?? '')))
               .map(p => (
@@ -81,7 +84,7 @@ export default function CcProjects() {
                 <td className="px-3 py-2"><select className={`rounded-full border-0 px-2 py-1 text-xs font-medium ${p.category ? categoryTone[p.category] : 'bg-slate-100 text-slate-500'}`} value={p.category ?? ''} onChange={e => setCategory(p, e.target.value)} aria-label={`קטגוריה עבור ${p.name}`}><option value="">ללא</option>{Object.entries(projectCategory).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
                 <td className="px-3 py-2"><div className="flex flex-wrap items-center gap-1.5">{(p.providers ?? []).length === 0 ? <span className="text-xs text-slate-400">אין</span> : (p.providers ?? []).map(pv => <span key={pv} title={t(providerName, pv)} className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200">{hasBrand(pv) && <BrandIcon name={pv} className="h-3.5 w-3.5" />}{t(providerName, pv)}</span>)}<span className="text-[11px] text-slate-400">{p.asset_count ?? 0} נכסים</span></div></td>
                 <td className="px-3 py-2 text-xs">{p.last_touch?.at ? <><div className="font-medium text-slate-800">{fmtRel(p.last_touch.at)}</div><div className="max-w-[14rem] truncate text-slate-500" title={p.last_touch.title}>{p.last_touch.provider ? `${t(providerName, p.last_touch.provider)} · ` : ''}{p.last_touch.title}</div></> : <span className="text-slate-400">אין פעילות</span>}</td>
-                <td className="px-3 py-2 text-xs"><bdi>{usd(p.cost_month_usd)}</bdi>{p.budget_usd ? <div className="text-slate-400">מתוך {usd(p.budget_usd)}</div> : null}</td>
+                <td className="px-3 py-2 text-xs">{(() => { const r = profitOf(p.id); return r && (r.customer_id || r.month.costs) ? <><div className={`font-semibold ${r.month.profit < 0 ? 'text-rose-600' : 'text-emerald-700'}`}><bdi>{ils(r.month.profit)}</bdi></div><div className="text-slate-400">הכנסות {ils(r.month.income)} · עלויות {ils(r.month.costs)}</div></> : <span className="text-slate-400">{r && !r.customer_id ? 'לא מחובר ללקוח' : '—'}</span> })()}</td>
                 <td className="px-3 py-2"><TonePill tone={p.tone}>{p.last_failure ? p.last_failure.title : 'ללא כשל'}</TonePill></td>
                 <td className="px-3 py-2"><select className="input w-32 py-1 text-xs" value={p.workspace_id} onChange={e => move(p, e.target.value)} aria-label={`מרחב עבור ${p.name}`}>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></td>
               </tr>

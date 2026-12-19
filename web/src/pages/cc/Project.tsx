@@ -5,6 +5,7 @@ import { api, type Asset, type CcClient, type CcProjectDetail, type ProjectScan 
 import { Card, Empty, ErrorBox, Field, Mono, Spinner, Stat, Table } from '../../components/ui'
 import { EnvPill, EventRow, ExtLink, Facts, ResultPill, TonePill } from '../../components/cc'
 import ConnectedTools from '../../components/ConnectedTools'
+import ProjectProfit from '../../components/dash/ProjectProfit'
 import { projectCategory } from '../../i18n'
 import { assetKind, costKind, environment, fmtDate, importance, metricLabel, provider, qty, runStatusCc, sessionStatus, sessionTool, t, usageProvider, usd } from '../../i18n'
 
@@ -125,6 +126,7 @@ export default function CcProject() {
             <Stat label="סשנים פתוחים" value={d.sessions.filter(s => s.status === 'open').length} />
             <Stat label="ריצות סוכן" value={d.runs.length} />
           </div>
+          <ProjectProfit projectId={p.id} customerId={p.bl_customer_id} onLinked={load} />
           <ConnectedTools d={d} onUnlink={unassign} />
           <Facts items={[['בעלים', p.owner || '—'], ['לקוח', d.client ? <Link to="/usage" className="text-indigo-700">{d.client.name}</Link> : 'ללא לקוח'], ['חשיבות', t(importance, p.importance)], ['סביבה', t(environment, p.environment)], ['פריסת ייצור אחרונה', lastProd ? <span>{fmtDate(lastProd.occurred_at)} <ResultPill value={lastProd.result} /></span> : 'אין דיווח']]} />
           {d.usage_month && Object.keys(d.usage_month.totals).length > 0 && (
