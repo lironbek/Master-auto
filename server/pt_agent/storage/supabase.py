@@ -8,14 +8,14 @@ record in ``data`` (see db/migrations/0001_init.sql).
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import httpx
 
 from .columns import Row
 
 from .columns import GLOBAL_LOOKUP_TABLES  # noqa: E402
-from .columns import merge as _merge, split as _split  # noqa: E402
+from .columns import ORDER_COLUMN, merge as _merge, require_typed, split as _split  # noqa: E402
 
 
 class SupabaseStore:
@@ -79,6 +79,20 @@ class SupabaseStore:
         for k, v in filters.items():
             params[k] = f"eq.{v}"
         return [_merge(r) for r in self._req("GET", table, params=params)]
+
+    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, **filters: Any) -> list[Row]:
+        """``list`` restricted to rows whose typed ``column`` is one of ``values``.
+        Chunked: the values travel in the URL."""
+        require_typed(table, column)
+        wanted = sorted(set(values))
+        out: list[Row] = []
+        for i in range(0, len(wanted), 50):
+            quoted = ",".join('"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"' for v in wanted[i:i + 50])
+            params = {"organization_id": f"eq.{organization_id}", column: f"in.({quoted})"}
+            params.update({k: f"eq.{v}" for k, v in filters.items()})
+            out.extend(_merge(r) for r in self._req("GET", table, params=params))
+        out.sort(key=lambda r: str(r.get(ORDER_COLUMN.get(table, "created_at"), "")))
+        return out
 
     def find_one(self, table: str, **filters: Any) -> Optional[Row]:
         if table not in GLOBAL_LOOKUP_TABLES:

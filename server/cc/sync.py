@@ -1,7 +1,9 @@
 """Sync engine (PRD section 4 "תהליך חיבור ושיוך", section 6 "קליטה").
 
 - Identity: an asset is (workspace, provider, kind, external_id); an event is
-  (workspace, connection, external_id). Re-ingestion updates the same row.
+  (workspace, connection, external_id). Re-ingestion updates the same row,
+  and only when something changed: providers return the same recent events on
+  every run, so an unchanged event costs no write and no extra read.
   A catalog row seeded from an inventory snapshot (no connection) is taken
   over by the first connection that reports the same identity, or the same
   provider/kind/name when the snapshot had no stable id.
@@ -30,7 +32,7 @@ from .service import assignment_index, iso, new_id, now, parse_dt
 
 Row = dict[str, Any]
 
-STALE_AFTER = timedelta(minutes=45)   # PRD section 5 "טריות"
+STALE_AFTER = timedelta(minutes=150)   # two missed hourly runs (cron in vercel.json) plus margin
 # Statuses for which "no recent successful sync" is worth an alert.
 WATCHED = ("ok", "partial", "error", "rate_limited")
 
@@ -139,38 +141,62 @@ def _ingest(store, org_id: str, connection: Row, result: SyncResult, summary: di
 
     # --- events -----------------------------------------------------------
     assigned = assignment_index(store, org_id)
+    known: dict[str, Row] = {}
+    for r in store.list_in("activity_events", "external_id", {e.external_id for e in result.events},
+                           organization_id=org_id, workspace_id=ws, connection_id=cid):
+        known.setdefault(r["external_id"], r)
     for ev in result.events:
         asset_id = ext_to_asset_id.get(ev.asset_external_id) or (mine.get(ev.asset_external_id) or {}).get("id")
         if asset_id is None:
             continue   # event of an asset that lives in another workspace (or unknown)
         project_id = assigned.get(asset_id) if asset_id else None
-        key_rows = store.list("activity_events", organization_id=org_id, workspace_id=ws, connection_id=cid, external_id=ev.external_id)
+        cur = known.get(ev.external_id)
         row = {
             "asset_id": asset_id, "project_id": project_id, "kind": ev.kind, "result": ev.result, "environment": ev.environment,
             "title": ev.title, "url": ev.url, "occurred_at": ev.occurred_at, "ingested_at": iso(), "meta": ev.meta,
         }
         changed = True
-        if key_rows:
-            cur = key_rows[0]
+        if cur:
             old_t, new_t = parse_dt(cur.get("occurred_at")), parse_dt(ev.occurred_at)
             if old_t and new_t and new_t < old_t:
                 continue  # late, older snapshot: keep history, don't regress (PRD 6)
+            if not _event_differs(cur, row):
+                summary["events"] += 1
+                continue
+            # About to write: re-read, a user may have linked a session since the bulk read.
+            cur = store.get("activity_events", cur["id"], organization_id=org_id) or cur
             # News = the result changed, or the asset has since been assigned to a
             # project (the failure now has an owner to alert).
             changed = cur.get("result") != ev.result or bool(project_id and not cur.get("project_id"))
             # keep an explicit session link made by a user
             row.pop("project_id", None) if cur.get("session_id") else None
-            store.update("activity_events", cur["id"], organization_id=org_id, patch=row)
+            known[ev.external_id] = store.update("activity_events", cur["id"], organization_id=org_id, patch=row) or cur
         else:
-            store.insert("activity_events", {"id": new_id("evt"), "organization_id": org_id, "workspace_id": ws,
-                                             "connection_id": cid, "external_id": ev.external_id,
-                                             "created_at": iso(), **row})
+            known[ev.external_id] = store.insert("activity_events", {
+                "id": new_id("evt"), "organization_id": org_id, "workspace_id": ws,
+                "connection_id": cid, "external_id": ev.external_id, "created_at": iso(), **row})
         summary["events"] += 1
         # Alert only when the failure is news: a re-ingested old failure must not
         # re-open an alert the user already acknowledged.
         if changed and ev.result == "failure" and project_id and ev.environment == "production":
             _alert(store, org_id, ws, "failure", "asset", asset_id or "", f"כשל בייצור: {ev.title}"[:200],
                    occurred_at=ev.occurred_at)
+
+
+def _event_differs(cur: Row, row: Row) -> bool:
+    """Would writing ``row`` change the stored event? ``ingested_at`` alone is not
+    a change, timestamps compare as instants, and the project of an event a user
+    linked to a session is never overwritten, so it does not count."""
+    for k, v in row.items():
+        if k == "ingested_at" or (k == "project_id" and cur.get("session_id")):
+            continue
+        old = cur.get(k)
+        if k == "occurred_at" and parse_dt(old) and parse_dt(v):
+            if parse_dt(old) != parse_dt(v):
+                return True
+        elif old != v:
+            return True
+    return False
 
 
 def _disconnected_meanwhile(store, org_id, connection) -> bool:
@@ -247,7 +273,7 @@ def check_sync_delays(store, org_id: str, workspace_ids: list[str]) -> int:
     for ws in workspace_ids:
         for c in store.list("connections", organization_id=org_id, workspace_id=ws):
             if c["status"] in WATCHED and freshness(c)["stale"]:
-                _alert(store, org_id, ws, "sync_delay", "connection", c["id"], f"{c['provider']}: אין סנכרון תקין מעל 45 דקות",
+                _alert(store, org_id, ws, "sync_delay", "connection", c["id"], f"{c['provider']}: אין סנכרון תקין מעל שעתיים וחצי",
                        occurred_at=c.get("last_sync_at") or c.get("created_at"))
                 n += 1
     return n

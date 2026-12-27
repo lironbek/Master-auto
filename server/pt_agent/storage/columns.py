@@ -128,6 +128,12 @@ ORDER_COLUMN = {"audit_events": "at", "evidence_access_log": "at", "activity_eve
 ALLOWED_TABLES = set(TYPED)
 
 
+def require_typed(table: str, column: str) -> None:
+    """Reject a column that is not a typed key column of the table."""
+    if column not in TYPED.get(table, ()):
+        raise ValueError(f"not a typed column: {table}.{column}")
+
+
 def split(table: str, row: Row) -> Row:
     """Split a record into typed columns + ``data``."""
     if table not in ALLOWED_TABLES:
