@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import psycopg
 from psycopg import sql
@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from . import reqcache
-from .columns import ALLOWED_TABLES, GLOBAL_LOOKUP_TABLES, NO_DATA_COLUMN, ORDER_COLUMN, Row, merge, split
+from .columns import ALLOWED_TABLES, GLOBAL_LOOKUP_TABLES, NO_DATA_COLUMN, ORDER_COLUMN, Row, merge, require_typed, split
 
 
 def _jsonable(v: Any) -> Any:
@@ -155,6 +155,22 @@ class PostgresStore:
         out = [merge(_normalize(dict(r))) for r in rows]
         reqcache.put(key, out)
         return out
+
+    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, **filters: Any) -> list[Row]:
+        """``list`` restricted to rows whose typed ``column`` is one of ``values``,
+        in one round trip (bulk lookups must not query row by row)."""
+        require_typed(table, column)
+        wanted = sorted(set(values))
+        if not wanted:
+            return []
+        conds = [sql.SQL("organization_id = %s"), sql.SQL("{} = any(%s)").format(sql.Identifier(column))]
+        params: list[Any] = [organization_id, wanted]
+        self._where(table, filters, conds, params)
+        q = sql.SQL("select * from {t} where {w} order by {o}").format(
+            t=self._table(table), w=sql.SQL(" and ").join(conds),
+            o=sql.Identifier(ORDER_COLUMN.get(table, "created_at")),
+        )
+        return [merge(_normalize(dict(r))) for r in self._run(q, params, fetch="all")]
 
     def find_one(self, table: str, **filters: Any) -> Optional[Row]:
         if table not in GLOBAL_LOOKUP_TABLES:
