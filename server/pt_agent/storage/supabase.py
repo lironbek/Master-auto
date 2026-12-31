@@ -15,7 +15,7 @@ import httpx
 from .columns import Row
 
 from .columns import GLOBAL_LOOKUP_TABLES  # noqa: E402
-from .columns import ORDER_COLUMN, merge as _merge, require_typed, split as _split  # noqa: E402
+from .columns import ORDER_COLUMN, TYPED, check_columns, merge as _merge, require_typed, split as _split  # noqa: E402
 
 
 class SupabaseStore:
@@ -46,15 +46,33 @@ class SupabaseStore:
         out = r.json()
         return out if isinstance(out, list) else [out]
 
-    # -- Store protocol ----------------------------------------------------
-    def insert(self, table: str, row: Row) -> Row:
-        rows = self._req("POST", table, body=_split(table, row), prefer="return=representation")
-        return _merge(rows[0]) if rows else dict(row)
+    @staticmethod
+    def _select(table: str, columns: Optional[Iterable[str]]) -> dict:
+        """PostgREST ``select`` for a projection. A field kept in ``data`` is read
+        as ``name:data->name`` so the big jsonb blob itself is not transferred."""
+        if columns is None:
+            return {}
+        typed = TYPED[table]
+        parts = []
+        for c in check_columns(table, columns):
+            if c in typed or c == "data":
+                parts.append(c)
+            else:
+                parts.append(f"{c}:data->{c}")
+        return {"select": ",".join(parts)}
 
-    def get(self, table: str, row_id: str, *, organization_id: str) -> Optional[Row]:
+    # -- Store protocol ----------------------------------------------------
+    # Writes ask for ``return=minimal``: the stored row is the row we sent, so
+    # echoing it back only costs egress. The locally known row is returned.
+    def insert(self, table: str, row: Row) -> Row:
+        self._req("POST", table, body=_split(table, row), prefer="return=minimal")
+        return dict(row)
+
+    def get(self, table: str, row_id: str, *, organization_id: str, columns: Optional[Iterable[str]] = None) -> Optional[Row]:
         rows = self._req(
             "GET", table,
-            params={"id": f"eq.{row_id}", "organization_id": f"eq.{organization_id}", "limit": "1"},
+            params={"id": f"eq.{row_id}", "organization_id": f"eq.{organization_id}", "limit": "1",
+                    **self._select(table, columns)},
         )
         return _merge(rows[0]) if rows else None
 
@@ -66,21 +84,22 @@ class SupabaseStore:
         rows = self._req(
             "PATCH", table,
             params={"id": f"eq.{row_id}", "organization_id": f"eq.{organization_id}"},
-            body=_split(table, current), prefer="return=representation",
+            body=_split(table, current), prefer="return=minimal",
         )
-        return _merge(rows[0]) if rows else current
+        return current
 
     def delete(self, table: str, row_id: str, *, organization_id: str) -> bool:
         rows = self._req("DELETE", table, params={"id": f"eq.{row_id}", "organization_id": f"eq.{organization_id}"}, prefer="return=representation")
         return bool(rows)
 
-    def list(self, table: str, *, organization_id: str, **filters: Any) -> list[Row]:
-        params = {"organization_id": f"eq.{organization_id}"}
+    def list(self, table: str, *, organization_id: str, columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]:
+        params = {"organization_id": f"eq.{organization_id}", **self._select(table, columns)}
         for k, v in filters.items():
             params[k] = f"eq.{v}"
         return [_merge(r) for r in self._req("GET", table, params=params)]
 
-    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, **filters: Any) -> list[Row]:
+    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str,
+                columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]:
         """``list`` restricted to rows whose typed ``column`` is one of ``values``.
         Chunked: the values travel in the URL."""
         require_typed(table, column)
@@ -88,7 +107,7 @@ class SupabaseStore:
         out: list[Row] = []
         for i in range(0, len(wanted), 50):
             quoted = ",".join('"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"' for v in wanted[i:i + 50])
-            params = {"organization_id": f"eq.{organization_id}", column: f"in.({quoted})"}
+            params = {"organization_id": f"eq.{organization_id}", column: f"in.({quoted})", **self._select(table, columns)}
             params.update({k: f"eq.{v}" for k, v in filters.items()})
             out.extend(_merge(r) for r in self._req("GET", table, params=params))
         out.sort(key=lambda r: str(r.get(ORDER_COLUMN.get(table, "created_at"), "")))

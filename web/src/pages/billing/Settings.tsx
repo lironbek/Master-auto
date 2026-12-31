@@ -115,7 +115,7 @@ export default function BlSettingsPage() {
         </div>
       )}
       <Card title="חשבוניות ספקים → הוצאות" actions={vend?.vercel_connection_id && <button className="btn-secondary" disabled={vendBusy} onClick={pullVendors}>{vendBusy ? 'מושך…' : 'משוך עכשיו'}</button>}>
-        <p className="mb-3 text-sm text-slate-500">חיובי Vercel נמשכים ישירות מהחשבון (דרך החיבור הקיים במרכז הבקרה) ונכנסים להוצאות כשורה לחודש לכל סוג שירות, עם פירוט השירותים והפרויקטים. הכל מתעדכן אוטומטית כל שעה. חשבוניות Supabase, Claude ו-GitHub מגיעות מהמייל, ראו docs/INVOICES.md.</p>
+        <p className="mb-3 text-sm text-slate-500">חיובי Vercel נמשכים ישירות מהחשבון (דרך החיבור הקיים במרכז הבקרה) ונכנסים להוצאות כשורה לחודש לכל סוג שירות, עם פירוט השירותים והפרויקטים. הכל מתעדכן אוטומטית פעם בשבוע. חשבוניות Supabase, Claude ו-GitHub מגיעות מהמייל, ראו docs/INVOICES.md.</p>
         <form onSubmit={saveVendors} className="grid gap-3 md:grid-cols-3">
           <Field label="חיבור Vercel"><select className="input" name="vercel_connection_id" defaultValue={vend?.vercel_connection_id ?? ''}><option value="">כבוי</option>{(vend?.vercel_connections ?? []).map(c => <option key={c.id} value={c.id}>{c.account_label || c.id}{c.team_id ? ` · ${c.team_id}` : ''}</option>)}</select></Field>
           <div className="flex items-end"><button className="btn-primary" disabled={vendBusy}>שמירה</button></div>
@@ -123,7 +123,7 @@ export default function BlSettingsPage() {
         </form>
       </Card>
       <Card title="מקורות קריאות חיצוניים" actions={srcs.length > 0 && <button className="btn-secondary" disabled={srcBusy} onClick={() => syncSource()}>{srcBusy ? 'מסנכרן…' : 'סנכרן את כולם'}</button>}>
-        <p className="mb-3 text-sm text-slate-500">שני סוגי מקורות: <b>מערכת השירות של הלקוח</b> (למשל נווה מיכאל): קריאות שהלקוח פתח ושויכו אליך כספק נמשכות לכאן, ואת הדקות אתה רושם. <b>מערכת סיקסק (קבלן משנה)</b>: קריאות השירות שסיקסק רשמו עבורך (הלקוח "בקמן ניהול פרויקטים" אצלם) נכנסות כזמן טיפול אצל הלקוח שלך: קריאה שמזכירה "קריאה #N מנווה מיכאל" מתחברת לאותה קריאה, והשאר נפתחות כקריאות משלהן, עם דקות הטכנאי. הכל מתעדכן אוטומטית כל שעה, בקריאה בלבד.</p>
+        <p className="mb-3 text-sm text-slate-500">שני סוגי מקורות: <b>מערכת השירות של הלקוח</b> (למשל נווה מיכאל): קריאות שהלקוח פתח ושויכו אליך כספק נמשכות לכאן, ואת הדקות אתה רושם. <b>מערכת סיקסק (קבלן משנה)</b>: קריאות השירות שסיקסק רשמו עבורך (הלקוח "בקמן ניהול פרויקטים" אצלם) נכנסות כזמן טיפול אצל הלקוח שלך: קריאה שמזכירה "קריאה #N מנווה מיכאל" מתחברת לאותה קריאה, והשאר נפתחות כקריאות משלהן, עם דקות הטכנאי. הכל מתעדכן אוטומטית פעם בשבוע, בקריאה בלבד.</p>
         {srcs.length > 0 && (
           <Table head={['מקור', 'סוג', 'שם במערכת המרוחקת', 'לקוח כאן', 'סנכרון אחרון', '']}>
             {srcs.map(x => (

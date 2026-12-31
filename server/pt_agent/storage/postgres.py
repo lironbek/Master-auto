@@ -18,7 +18,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from . import reqcache
-from .columns import ALLOWED_TABLES, GLOBAL_LOOKUP_TABLES, NO_DATA_COLUMN, ORDER_COLUMN, Row, merge, require_typed, split
+from .columns import (ALLOWED_TABLES, GLOBAL_LOOKUP_TABLES, NO_DATA_COLUMN, ORDER_COLUMN, TYPED, Row, check_columns, merge,
+                      require_typed, split)
 
 
 def _jsonable(v: Any) -> Any:
@@ -61,6 +62,8 @@ class PostgresStore:
             try:
                 with self._c().cursor() as cur:
                     cur.execute(q, params)
+                    if fetch == "none":
+                        return None
                     return cur.fetchone() if fetch == "one" else cur.fetchall()
             except (psycopg.OperationalError, psycopg.InterfaceError):
                 if attempt:
@@ -76,26 +79,41 @@ class PostgresStore:
             raise ValueError(f"unknown table: {table}")
         return sql.Identifier(table)
 
+    @staticmethod
+    def _select(table: str, columns: Optional[Iterable[str]]):
+        """Select list for a projection; a field kept in data is read on its own."""
+        if columns is None:
+            return sql.SQL("*")
+        parts = []
+        for c in check_columns(table, columns):
+            if c in TYPED[table] or c == "data":
+                parts.append(sql.Identifier(c))
+            else:
+                parts.append(sql.SQL("data -> {} as {}").format(sql.Literal(c), sql.Identifier(c)))
+        return sql.SQL(", ").join(parts)
+
     # -- Store protocol ----------------------------------------------------
+    # No RETURNING on writes: the stored row is the row we sent, and shipping it
+    # back is wasted egress (same as PostgREST return=minimal).
     def insert(self, table: str, row: Row) -> Row:
         cols = _bind(split(table, row))
         names = list(cols)
-        q = sql.SQL("insert into {t} ({cols}) values ({vals}) returning *").format(
+        q = sql.SQL("insert into {t} ({cols}) values ({vals})").format(
             t=self._table(table),
             cols=sql.SQL(", ").join(map(sql.Identifier, names)),
             vals=sql.SQL(", ").join(sql.Placeholder() * len(names)),
         )
-        got = self._run(q, [cols[n] for n in names], fetch="one")
+        self._run(q, [cols[n] for n in names], fetch="none")
         reqcache.invalidate()
-        return merge(_normalize(dict(got))) if got else dict(row)
+        return dict(row)
 
-    def get(self, table: str, row_id: str, *, organization_id: str) -> Optional[Row]:
-        key = ("get", table, row_id, organization_id)
+    def get(self, table: str, row_id: str, *, organization_id: str, columns: Optional[Iterable[str]] = None) -> Optional[Row]:
+        key = ("get", table, row_id, organization_id, tuple(columns) if columns is not None else None)
         hit, cached = reqcache.get(key)
         if hit:
             return cached
-        q = sql.SQL("select * from {t} where id = %s and organization_id = %s limit 1").format(
-            t=self._table(table)
+        q = sql.SQL("select {c} from {t} where id = %s and organization_id = %s limit 1").format(
+            c=self._select(table, columns), t=self._table(table)
         )
         got = self._run(q, [row_id, organization_id], fetch="one")
         out = merge(_normalize(dict(got))) if got else None
@@ -112,15 +130,15 @@ class PostgresStore:
         cols.pop("organization_id", None)
         cols = _bind(cols)
         names = list(cols)
-        q = sql.SQL("update {t} set {sets} where id = %s and organization_id = %s returning *").format(
+        q = sql.SQL("update {t} set {sets} where id = %s and organization_id = %s").format(
             t=self._table(table),
             sets=sql.SQL(", ").join(
                 sql.SQL("{} = %s").format(sql.Identifier(n)) for n in names
             ),
         )
-        got = self._run(q, [cols[n] for n in names] + [row_id, organization_id], fetch="one")
+        self._run(q, [cols[n] for n in names] + [row_id, organization_id], fetch="none")
         reqcache.invalidate()
-        return merge(_normalize(dict(got))) if got else current
+        return current
 
     def delete(self, table: str, row_id: str, *, organization_id: str) -> bool:
         q = sql.SQL("delete from {t} where id = %s and organization_id = %s returning id").format(t=self._table(table))
@@ -138,8 +156,9 @@ class PostgresStore:
                 conds.append(sql.SQL("data ->> %s = %s"))
                 params.extend([k, str(v)])
 
-    def list(self, table: str, *, organization_id: str, **filters: Any) -> list[Row]:
-        key = ("list", table, organization_id, tuple(sorted((k, str(v)) for k, v in filters.items())))
+    def list(self, table: str, *, organization_id: str, columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]:
+        key = ("list", table, organization_id, tuple(sorted((k, str(v)) for k, v in filters.items())),
+               tuple(columns) if columns is not None else None)
         hit, cached = reqcache.get(key)
         if hit:
             return cached
@@ -147,8 +166,8 @@ class PostgresStore:
         conds = [sql.SQL("organization_id = %s")]
         params: list[Any] = [organization_id]
         self._where(table, filters, conds, params)
-        q = sql.SQL("select * from {t} where {w} order by {o}").format(
-            t=t, w=sql.SQL(" and ").join(conds),
+        q = sql.SQL("select {c} from {t} where {w} order by {o}").format(
+            c=self._select(table, columns), t=t, w=sql.SQL(" and ").join(conds),
             o=sql.Identifier(ORDER_COLUMN.get(table, "created_at")),
         )
         rows = self._run(q, params, fetch="all")
@@ -156,7 +175,8 @@ class PostgresStore:
         reqcache.put(key, out)
         return out
 
-    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, **filters: Any) -> list[Row]:
+    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str,
+                columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]:
         """``list`` restricted to rows whose typed ``column`` is one of ``values``,
         in one round trip (bulk lookups must not query row by row)."""
         require_typed(table, column)
@@ -166,8 +186,8 @@ class PostgresStore:
         conds = [sql.SQL("organization_id = %s"), sql.SQL("{} = any(%s)").format(sql.Identifier(column))]
         params: list[Any] = [organization_id, wanted]
         self._where(table, filters, conds, params)
-        q = sql.SQL("select * from {t} where {w} order by {o}").format(
-            t=self._table(table), w=sql.SQL(" and ").join(conds),
+        q = sql.SQL("select {c} from {t} where {w} order by {o}").format(
+            c=self._select(table, columns), t=self._table(table), w=sql.SQL(" and ").join(conds),
             o=sql.Identifier(ORDER_COLUMN.get(table, "created_at")),
         )
         return [merge(_normalize(dict(r))) for r in self._run(q, params, fetch="all")]

@@ -88,9 +88,19 @@ def summarise_day(records: list[Row]) -> Row:
     return out
 
 
+# What the Vercel pull reads from the settings row. The row also holds the
+# ticket sources and other settings, which this path does not need.
+PULL_COLUMNS = ("id", "workspace_id", "vercel_days", "vercel_last_pull")
+FX_COLUMNS = ("id", "workspace_id", "fx_defaults")
+
+
 def _settings_row(store, org: str, ws: str) -> Optional[Row]:
-    rows = store.list("bl_settings", organization_id=org, workspace_id=ws)
+    rows = store.list("bl_settings", organization_id=org, workspace_id=ws, columns=PULL_COLUMNS)
     return rows[0] if rows else None
+
+
+def _without_at(pull: Any) -> Any:
+    return {k: v for k, v in pull.items() if k != "at"} if isinstance(pull, dict) else pull
 
 
 def pull_vercel(store, org: str, ws: str, *, token: str, team_id: str, actor: str = "scheduler", today: Optional[date] = None,
@@ -111,7 +121,7 @@ def pull_vercel(store, org: str, ws: str, *, token: str, team_id: str, actor: st
             errors.append(f"{d.isoformat()}: {type(exc).__name__}: {str(exc)[:120]}")
             break
     months = sorted({k[:7] for k in cache})
-    settings = engine.settings_for(store, org, ws)
+    settings = engine.settings_for(store, org, ws, columns=FX_COLUMNS)
     existing = {e.get("legacy_id"): e for e in store.list("bl_expenses", organization_id=org, workspace_id=ws) if (e.get("legacy_id") or "").startswith("vercel:")}
     rules = store.list("bl_expense_rules", organization_id=org, workspace_id=ws)
     inserted = updated = 0
@@ -159,6 +169,10 @@ def pull_vercel(store, org: str, ws: str, *, token: str, team_id: str, actor: st
               "inserted": inserted, "updated": updated, "errors": errors, "at": iso(), "by": actor}
     patch = {"vercel_days": cache, "vercel_last_pull": result}
     if row:
+        # Nothing new (no day fetched, same outcome as last time): the ~100KB
+        # settings row is left alone instead of being rewritten every run.
+        if (row.get("vercel_days") or {}) == cache and _without_at(row.get("vercel_last_pull")) == _without_at(result):
+            return {**result, "settings_written": False}
         store.update("bl_settings", row["id"], organization_id=org, patch=patch)
     else:
         store.insert("bl_settings", {"id": f"set_{ws}", "organization_id": org, "workspace_id": ws, "created_at": iso(), **patch})
@@ -177,7 +191,7 @@ def pull_all(store) -> list[dict[str, Any]]:
     """Every workspace whose billing settings point at a Vercel connection (cron)."""
     out = []
     for org in store.list_organization_ids():
-        for s in store.list("bl_settings", organization_id=org):
+        for s in store.list("bl_settings", organization_id=org, columns=("id", "workspace_id", "vendor_pull")):
             cfg = s.get("vendor_pull") or {}
             if not cfg.get("vercel_connection_id"):
                 continue

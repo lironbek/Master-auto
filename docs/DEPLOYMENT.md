@@ -17,7 +17,7 @@ Vercel Authentication כבוי בשני הפרויקטים: האפליקציה �
 | `DATABASE_URL` | מוגדר | `postgresql://pt_app.<project-ref>:<סיסמה>@aws-1-eu-central-1.pooler.supabase.com:5432/postgres?sslmode=require` (ה-pooler דורש את מזהה הפרויקט בשם המשתמש) |
 | `CC_SECRET_KEY` | מוגדר | מפתח Fernet להצפנת סודות חיבורים ומפתחות ספק |
 | `PT_ORG_HMAC_KEY` | מוגדר | מפתח חדש (7.11.2026); טביעות אצבע של ראיות ישנות מהפריסה הקודמת לא יתאימו לחדשות |
-| `CRON_SECRET` | מוגדר | מאמת את ה-cron `7 * * * *` ל-`/cc/sync/all` |
+| `CRON_SECRET` | מוגדר | מאמת את ה-cron השבועי `0 2 * * 0` (ראשון 02:00 UTC) ל-`/cc/sync/all` |
 | `ANTHROPIC_API_KEY` | אופציונלי | מפתח ברירת מחדל לריצות סוכנים ולסריקות קוד כשלפרויקט אין מפתח משלו |
 | `CC_SCAN_MODEL` | אופציונלי | מודל לסריקות קוד (ברירת מחדל claude-sonnet-5-5) |
 | `CC_ALERT_WEBHOOK_URL` | אופציונלי | יעד POST להתראות ולסריקות עם ציון C |
