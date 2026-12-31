@@ -211,7 +211,7 @@ export default function Overview() {
               <div className="relative flex flex-wrap gap-2">{providers.map(([k, v]) => <ProviderBadge key={k} name={k} count={v} />)}</div>
             )}
           </div>
-          {stale.length > 0 && <div className="mt-2 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><AlertTriangle className="h-3.5 w-3.5" /> {stale.map(c => t(provider, c.provider)).join(', ')}: הפיד לא עדכני מעל שעתיים וחצי</div>}
+          {stale.length > 0 && <div className="mt-2 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><AlertTriangle className="h-3.5 w-3.5" /> {stale.map(c => t(provider, c.provider)).join(', ')}: הפיד לא עדכני מעל שבועיים</div>}
         </Card>
       </div>
 

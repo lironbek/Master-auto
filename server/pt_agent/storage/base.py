@@ -13,15 +13,15 @@ from __future__ import annotations
 import os
 from typing import Any, Iterable, Optional, Protocol
 
-from .columns import GLOBAL_LOOKUP_TABLES, ORDER_COLUMN, Row, require_typed
+from .columns import GLOBAL_LOOKUP_TABLES, ORDER_COLUMN, Row, project, require_typed
 
 
 class Store(Protocol):
     def insert(self, table: str, row: Row) -> Row: ...
-    def get(self, table: str, row_id: str, *, organization_id: str) -> Optional[Row]: ...
+    def get(self, table: str, row_id: str, *, organization_id: str, columns: Optional[Iterable[str]] = None) -> Optional[Row]: ...
     def update(self, table: str, row_id: str, *, organization_id: str, patch: Row) -> Optional[Row]: ...
-    def list(self, table: str, *, organization_id: str, **filters: Any) -> list[Row]: ...
-    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, **filters: Any) -> list[Row]: ...
+    def list(self, table: str, *, organization_id: str, columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]: ...
+    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]: ...
     def find_one(self, table: str, **filters: Any) -> Optional[Row]: ...
     def list_organization_ids(self) -> list[str]: ...
     def delete(self, table: str, row_id: str, *, organization_id: str) -> bool: ...
@@ -46,11 +46,11 @@ class MemoryStore:
         self._t(table)[row["id"]] = row
         return dict(row)
 
-    def get(self, table: str, row_id: str, *, organization_id: str) -> Optional[Row]:
+    def get(self, table: str, row_id: str, *, organization_id: str, columns: Optional[Iterable[str]] = None) -> Optional[Row]:
         row = self._t(table).get(row_id)
         if row is None or row.get("organization_id") != organization_id:
             return None
-        return dict(row)
+        return project(dict(row), columns)
 
     def update(self, table: str, row_id: str, *, organization_id: str, patch: Row) -> Optional[Row]:
         row = self._t(table).get(row_id)
@@ -66,22 +66,23 @@ class MemoryStore:
         del self._t(table)[row_id]
         return True
 
-    def list(self, table: str, *, organization_id: str, **filters: Any) -> list[Row]:
+    def list(self, table: str, *, organization_id: str, columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]:
         key = ORDER_COLUMN.get(table, "created_at")
         out = []
         for row in self._t(table).values():
             if row.get("organization_id") != organization_id:
                 continue
             if all(row.get(k) == v for k, v in filters.items()):
-                out.append(dict(row))
+                out.append(project(dict(row), columns))
         out.sort(key=lambda r: str(r.get(key, "")))
         return out
 
-    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str, **filters: Any) -> list[Row]:
+    def list_in(self, table: str, column: str, values: Iterable[str], *, organization_id: str,
+                columns: Optional[Iterable[str]] = None, **filters: Any) -> list[Row]:
         """``list`` restricted to rows whose typed ``column`` is one of ``values``."""
         require_typed(table, column)
         wanted = set(values)
-        return [r for r in self.list(table, organization_id=organization_id, **filters) if r.get(column) in wanted]
+        return [project(r, columns) for r in self.list(table, organization_id=organization_id, **filters) if r.get(column) in wanted]
 
     def find_one(self, table: str, **filters: Any) -> Optional[Row]:
         if table not in GLOBAL_LOOKUP_TABLES:

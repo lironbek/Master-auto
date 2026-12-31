@@ -32,7 +32,7 @@ from .service import assignment_index, iso, new_id, now, parse_dt
 
 Row = dict[str, Any]
 
-STALE_AFTER = timedelta(minutes=150)   # two missed hourly runs (cron in vercel.json) plus margin
+STALE_AFTER = timedelta(days=15)   # two missed weekly runs (cron in vercel.json) plus a day of margin
 # Statuses for which "no recent successful sync" is worth an alert.
 WATCHED = ("ok", "partial", "error", "rate_limited")
 
@@ -84,7 +84,7 @@ def _ingest(store, org_id: str, connection: Row, result: SyncResult, summary: di
     # Every catalog row of this provider in the workspace, whoever reported it:
     # the unique key is (workspace, provider, kind, external_id), so an insert
     # must never race a row owned by another (or no) connection.
-    org_rows = store.list("cc_assets", organization_id=org_id, provider=provider)
+    org_rows = store.list("cc_assets", organization_id=org_id, provider=provider, columns=ASSET_SYNC_COLUMNS)
     all_rows = [a for a in org_rows if a["workspace_id"] == ws]
     by_identity = {(a["kind"], a["external_id"]): a for a in all_rows}
     by_name = {(a["kind"], a["name"].lower()): a for a in all_rows if not a.get("connection_id")}
@@ -118,7 +118,13 @@ def _ingest(store, org_id: str, connection: Row, result: SyncResult, summary: di
             # Manual description wins over provider description (PRD 4.4).
             if not cur.get("description_manual"):
                 patch["description"] = rec.description
-            row = store.update("cc_assets", cur["id"], organization_id=org_id, patch=patch)
+            # Providers report the same catalog on every run: an asset whose
+            # stored fields already match is not rewritten (last_seen_at alone
+            # is not a change), which saves a read and a write per asset.
+            if _asset_differs(cur, patch):
+                row = store.update("cc_assets", cur["id"], organization_id=org_id, patch=patch) or {**cur, **patch}
+            else:
+                row = cur
         else:
             row = store.insert("cc_assets", {"id": new_id("ast"), "organization_id": org_id, "workspace_id": ws,
                                           "external_id": rec.external_id, "description": rec.description,
@@ -181,6 +187,27 @@ def _ingest(store, org_id: str, connection: Row, result: SyncResult, summary: di
         if changed and ev.result == "failure" and project_id and ev.environment == "production":
             _alert(store, org_id, ws, "failure", "asset", asset_id or "", f"כשל בייצור: {ev.title}"[:200],
                    occurred_at=ev.occurred_at)
+
+
+# Columns the asset ingest compares or branches on. The stored profile and
+# other extras in the jsonb are not needed here and are not read.
+ASSET_SYNC_COLUMNS = ("id", "workspace_id", "connection_id", "external_id", "kind", "name", "provider", "environment",
+                      "state", "url", "description", "source_updated_at", "removed_at", "meta", "description_manual")
+
+
+def _asset_differs(cur: Row, patch: Row) -> bool:
+    """Would writing the patch change the stored asset? last_seen_at alone is
+    not a change; source_updated_at compares as an instant."""
+    for k, v in patch.items():
+        if k == "last_seen_at":
+            continue
+        old = cur.get(k)
+        if k == "source_updated_at" and parse_dt(old) and parse_dt(v):
+            if parse_dt(old) != parse_dt(v):
+                return True
+        elif old != v:
+            return True
+    return False
 
 
 def _event_differs(cur: Row, row: Row) -> bool:
@@ -273,7 +300,7 @@ def check_sync_delays(store, org_id: str, workspace_ids: list[str]) -> int:
     for ws in workspace_ids:
         for c in store.list("connections", organization_id=org_id, workspace_id=ws):
             if c["status"] in WATCHED and freshness(c)["stale"]:
-                _alert(store, org_id, ws, "sync_delay", "connection", c["id"], f"{c['provider']}: אין סנכרון תקין מעל שעתיים וחצי",
+                _alert(store, org_id, ws, "sync_delay", "connection", c["id"], f"{c['provider']}: אין סנכרון תקין מעל שבועיים",
                        occurred_at=c.get("last_sync_at") or c.get("created_at"))
                 n += 1
     return n

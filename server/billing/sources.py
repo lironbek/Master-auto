@@ -21,6 +21,8 @@ returned by the API.
 
 from __future__ import annotations
 
+import copy
+
 import re
 
 from datetime import date, datetime
@@ -97,20 +99,47 @@ def fetch_remote(dsn: str, supplier_name: str) -> tuple[list[Row], list[Row]]:
     return tickets, comments
 
 
+def _source_differs(old: Any, new: Row) -> bool:
+    """Did the ticket's source info change, ignoring the synced_at stamp?"""
+    if not isinstance(old, dict):
+        return True
+    strip = lambda d: {k: v for k, v in d.items() if k != "synced_at"}
+    return strip(old) != strip(new)
+
+
+def _stable_sources(lst: list[Row]) -> list[Row]:
+    out = []
+    for s in lst:
+        d = dict(s)
+        # Per-run counters (tickets_created, ...) differ between a first import
+        # and a later no-op run; only the outcome (ok / error) is kept.
+        ls = d.pop("last_sync", None)
+        if isinstance(ls, dict):
+            d["last_sync_outcome"] = {k: ls.get(k) for k in ("ok", "error")}
+        out.append(d)
+    return out
+
+
+SOURCE_COLUMNS = ("id", "workspace_id", "ticket_sources", "ticket_source", "tickets_closed_before")
+
+
 def _settings_row(store, org: str, ws: str) -> Optional[Row]:
-    rows = store.list("bl_settings", organization_id=org, workspace_id=ws)
+    rows = store.list("bl_settings", organization_id=org, workspace_id=ws, columns=SOURCE_COLUMNS)
     return rows[0] if rows else None
 
 
-def get_sources(store, org: str, ws: str) -> list[Row]:
-    """All sources of the workspace. A settings row from before multi-source
-    support holds one ``ticket_source``; it is read as the first entry."""
-    row = _settings_row(store, org, ws) or {}
+def _sources_of(row: Row) -> list[Row]:
     lst = row.get("ticket_sources")
     if lst is None:
         old = row.get("ticket_source")
         lst = [{"id": "src_nm", "prefix": "nm", "name": KIND_LABEL["supabase_pg"], **old}] if old else []
     return [dict(x) for x in lst]
+
+
+def get_sources(store, org: str, ws: str) -> list[Row]:
+    """All sources of the workspace. A settings row from before multi-source
+    support holds one ``ticket_source``; it is read as the first entry."""
+    return _sources_of(_settings_row(store, org, ws) or {})
 
 
 def get_source(store, org: str, ws: str, source_id: Optional[str] = None) -> Optional[Row]:
@@ -209,7 +238,10 @@ def apply(store, org: str, ws: str, src: Row, tickets: list[Row], comments: list
         cur = existing.get(legacy)
         if cur:
             changed = {k: v for k, v in fields.items() if cur.get(k) != v and k != "source"}
-            store.update("bl_tickets", cur["id"], organization_id=org, patch={**changed, "source": fields["source"]})
+            # Only a real change is written: the source stamp (synced_at) alone
+            # used to rewrite every known ticket on every run.
+            if changed or _source_differs(cur.get("source"), fields["source"]):
+                store.update("bl_tickets", cur["id"], organization_id=org, patch={**changed, "source": fields["source"]})
             ids[str(r["id"])] = cur["id"]
             rep["tickets_updated"] += bool(changed)
         else:
@@ -308,7 +340,8 @@ def apply_siksak(store, org: str, ws: str, src: Row, calls: list[Row]) -> dict[s
             cur = by_legacy.get(legacy)
             if cur:
                 changed = {k: v for k, v in fields.items() if cur.get(k) != v and k != "source"}
-                store.update("bl_tickets", cur["id"], organization_id=org, patch={**changed, "source": fields["source"]})
+                if changed or _source_differs(cur.get("source"), fields["source"]):
+                    store.update("bl_tickets", cur["id"], organization_id=org, patch={**changed, "source": fields["source"]})
                 rep["tickets_updated"] += bool(changed)
                 ticket_id = cur["id"]
             else:
@@ -337,6 +370,7 @@ def sync(store, org: str, ws: str, *, actor: str = "scheduler", source_id: Optio
     """Sync one source (or, without ``source_id``, every enabled one; the
     result of the last is returned with ``sources`` holding all of them)."""
     lst = get_sources(store, org, ws)
+    before = copy.deepcopy(lst)
     todo = [x for x in lst if (x.get("id") == source_id if source_id else (x.get("enabled") and x.get("dsn_enc")))]
     if not todo:
         return {"ok": False, "error": "no enabled ticket source"}
@@ -360,7 +394,10 @@ def sync(store, org: str, ws: str, *, actor: str = "scheduler", source_id: Optio
                 result = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}", "at": iso(), "by": actor}
         src["last_sync"] = result
         results.append({"source_id": src.get("id"), "name": src.get("name"), **result})
-    _write_sources(store, org, ws, lst)
+    # last_sync.at moves on every run; the settings row (which also holds the
+    # ~100KB Vercel day cache) is rewritten only when something else changed.
+    if _stable_sources(lst) != _stable_sources(before):
+        _write_sources(store, org, ws, lst)
     last = results[-1]
     return {**last, "sources": results, "ok": all(r.get("ok") for r in results)}
 
@@ -369,8 +406,8 @@ def sync_all(store) -> list[dict[str, Any]]:
     """Every workspace with an enabled source (called by the cron)."""
     out = []
     for org in store.list_organization_ids():
-        for s_row in store.list("bl_settings", organization_id=org):
+        for s_row in store.list("bl_settings", organization_id=org, columns=SOURCE_COLUMNS):
             ws = s_row["workspace_id"]
-            if any(x.get("enabled") and x.get("dsn_enc") for x in get_sources(store, org, ws)):
+            if any(x.get("enabled") and x.get("dsn_enc") for x in _sources_of(s_row)):
                 out.append({"workspace_id": ws, **sync(store, org, ws)})
     return out

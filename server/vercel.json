@@ -2,5 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "fastapi",
   "regions": ["fra1"],
-  "crons": [{ "path": "/cc/sync/all", "schedule": "7 * * * *" }]
+  "crons": [{ "path": "/cc/sync/all", "schedule": "0 2 * * 0" }]
 }

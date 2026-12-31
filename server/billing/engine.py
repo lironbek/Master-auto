@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import os
 from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from cc.service import iso, new_id, now, parse_dt
 
@@ -48,8 +48,8 @@ def period_bounds(period: str) -> tuple[date, date]:
     return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
 
 
-def settings_for(store, org: str, ws: str) -> Row:
-    rows = store.list("bl_settings", organization_id=org, workspace_id=ws)
+def settings_for(store, org: str, ws: str, *, columns: Optional[Iterable[str]] = None) -> Row:
+    rows = store.list("bl_settings", organization_id=org, workspace_id=ws, **({"columns": columns} if columns else {}))
     merged = dict(DEFAULT_SETTINGS)
     if rows:
         merged.update({k: v for k, v in rows[0].items() if k not in ("id", "organization_id", "workspace_id", "created_at")})

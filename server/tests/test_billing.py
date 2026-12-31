@@ -565,3 +565,61 @@ def test_hours_report_all_areas_includes_customers_of_every_workspace(client):
     assert only["total_minutes"] == 45
     assert client.get(f"/billing/reports/hours?workspace_id={ws1}&from=2026-11-01&to=2026-11-30", headers=h).json()["total_minutes"] == 30
     assert client.get("/billing/reports/hours?from=2026-11-01&to=2026-11-30&format=html", headers=h).status_code == 200
+
+
+
+def test_vercel_pull_skips_settings_write_when_nothing_new(client, monkeypatch):
+    from billing import vendors
+    from pt_agent.storage import get_store
+    h = _login(client)
+    ws = _ws(client, h)
+    import cc.sync as se, cc.routes as cr
+    from tests.test_profile_scan import FakeGitHub
+
+    class FakeVercel(FakeGitHub):
+        provider = "vercel"
+    monkeypatch.setattr(se.connectors, "build", lambda *a, **k: FakeVercel())
+    monkeypatch.setattr(cr, "build", lambda *a, **k: FakeVercel())
+    con = client.post("/cc/connections", json={"workspace_id": ws, "provider": "vercel", "secret": "vc_token", "config": {"team_id": "team_1"}}, headers=h).json()
+    client.put(f"/billing/vendors?workspace_id={ws}", json={"vercel_connection_id": con["id"]}, headers=h)
+    monkeypatch.setattr(vendors, "fetch_vercel_day", lambda token, team_id, day: [
+        {"BilledCost": 0.5, "BillingCurrency": "USD", "ServiceCategory": "Vercel Functions", "ServiceName": "CPU", "ResourceName": "p"}])
+    monkeypatch.setattr(vendors, "now", lambda: __import__("datetime").datetime(2026, 11, 10, 12, 0, tzinfo=__import__("datetime").timezone.utc))
+    for _ in range(6):
+        r = client.post(f"/billing/vendors/pull?workspace_id={ws}", headers=h).json()
+        if r["pending_days"] == 0 and r["fetched_days"] == 0:
+            break
+    assert r["fetched_days"] == 0 and r["pending_days"] == 0
+
+    store = get_store()
+    writes = []
+    orig = store.update
+    monkeypatch.setattr(store, "update", lambda table, *a, **k: writes.append(table) or orig(table, *a, **k))
+    r = client.post(f"/billing/vendors/pull?workspace_id={ws}", headers=h).json()
+    assert r["settings_written"] is False
+    assert "bl_settings" not in writes
+
+
+def test_ticket_sync_does_not_rewrite_unchanged_tickets(client, monkeypatch):
+    from datetime import datetime, timezone
+    from billing import sources
+    from pt_agent.storage import get_store
+    h = _login(client)
+    ws = _ws(client, h)
+    cust = client.post("/billing/customers", json={"workspace_id": ws, "name": "נווה מיכאל"}, headers=h).json()
+    client.put(f"/billing/sources?workspace_id={ws}", json={"dsn": "postgresql://r:pw@nm/postgres", "supplier_name": "לירון", "customer_id": cust["id"]}, headers=h)
+    remote = [{"id": "364", "title": "מחשב", "description": "", "status": "בטיפול", "priority": "בינוני", "requester": "", "department": "ציון",
+               "group_name": "ציון", "assignment": "לירון", "resolution": "", "created_at": datetime(2026, 11, 29, tzinfo=timezone.utc), "attachment_url": None, "closed_at": None}]
+    monkeypatch.setattr(sources, "fetch_remote", lambda *a: ([dict(t) for t in remote], []))
+    assert client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()["ok"]
+
+    store = get_store()
+    writes = []
+    orig = store.update
+    monkeypatch.setattr(store, "update", lambda table, *a, **k: writes.append(table) or orig(table, *a, **k))
+    assert client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()["ok"]
+    assert "bl_tickets" not in writes and "bl_settings" not in writes
+
+    remote[0]["status"] = "סגור"
+    assert client.post(f"/billing/sources/sync?workspace_id={ws}", headers=h).json()["ok"]
+    assert writes.count("bl_tickets") == 1

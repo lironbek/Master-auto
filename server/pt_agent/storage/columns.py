@@ -6,7 +6,7 @@ record is kept in the ``data`` jsonb column (see pt_agent/db/migrations).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable, Optional
 
 Row = dict[str, Any]
 
@@ -132,6 +132,26 @@ def require_typed(table: str, column: str) -> None:
     """Reject a column that is not a typed key column of the table."""
     if column not in TYPED.get(table, ()):
         raise ValueError(f"not a typed column: {table}.{column}")
+
+
+def check_columns(table: str, columns: Iterable[str]) -> list[str]:
+    """Validate a projection: typed columns, ``data``, or a field kept in ``data``."""
+    if table not in ALLOWED_TABLES:
+        raise ValueError(f"unknown table: {table}")
+    cols = list(dict.fromkeys(columns))
+    for c in cols:
+        if not c.replace("_", "").isalnum():
+            raise ValueError(f"bad column name: {table}.{c}")
+        if c not in TYPED[table] and c != "data" and table in NO_DATA_COLUMN:
+            raise ValueError(f"not a column: {table}.{c}")
+    return cols
+
+
+def project(row: Row, columns: Optional[Iterable[str]]) -> Row:
+    """Keep only ``columns`` of a merged record (in-memory store)."""
+    if columns is None:
+        return row
+    return {k: row[k] for k in columns if k in row}
 
 
 def split(table: str, row: Row) -> Row:
